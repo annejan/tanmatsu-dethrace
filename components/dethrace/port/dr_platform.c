@@ -166,12 +166,13 @@ static void present(const br_pixelmap* src) {
         const uint8_t* in  = base + y * src->row_bytes;
         uint16_t*      out = pic + y * pic_w;
         int            x   = 0;
+        // Two pixels per 32-bit store: half the stores into PSRAM. The
+        // picture's rows start 4-byte aligned (pic_w is even).
+        uint32_t* out2 = (uint32_t*)out;
         for (; x + 4 <= w; x += 4) {
             const uint32_t four = *(const uint32_t*)(in + x);
-            out[x]              = lut[four & 0xff];
-            out[x + 1]          = lut[(four >> 8) & 0xff];
-            out[x + 2]          = lut[(four >> 16) & 0xff];
-            out[x + 3]          = lut[four >> 24];
+            out2[x / 2]         = lut[four & 0xff] | ((uint32_t)lut[(four >> 8) & 0xff] << 16);
+            out2[x / 2 + 1]     = lut[(four >> 16) & 0xff] | ((uint32_t)lut[four >> 24] << 16);
         }
         for (; x < w; x++) {
             out[x] = lut[in[x]];

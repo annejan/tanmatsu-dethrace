@@ -141,6 +141,15 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endforeach()
 endif()
 dr_glob(br_vfb      ${BR}/drivers/virtual_fb)
+# Clearing the depth buffer with memset(): port/dr_memfill.h.
+dr_patched_copy(lib/BRender-v1.3.2/core/pixelmap/cmemloops.c
+    "static br_uint_16 *MemFill16(br_uint_16 *dest, br_uint_16 value, br_uint_32 num)"
+    "#include \"dr_memfill.h\"\nstatic br_uint_16 *MemFill16_upstream(br_uint_16 *dest, br_uint_16 value, br_uint_32 num)")
+list(REMOVE_ITEM br_pixelmap ${BR}/core/pixelmap/cmemloops.c)
+list(APPEND br_pixelmap ${GEN}/lib/BRender-v1.3.2/core/pixelmap/cmemloops.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_memfill.h ${GEN}/lib/BRender-v1.3.2/core/pixelmap/dr_memfill.h COPYONLY)
+endif()
 
 # x86emu holds the x87 FPU stack of the pentprim rasterisers, which are
 # x86 assembly turned into C. Upstream declares it long double: 80 bits on
@@ -182,6 +191,15 @@ dr_glob(dr_common ${D}/src/DETHRACE/common)
 # PSRAM free. DR_REPLAY_BYTES (6 MB) gives replays of about 40% the length.
 dr_patched_copy(src/DETHRACE/pc-all/allsys.c
     "lba = 15000000" "lba = DR_REPLAY_BYTES")
+# The fog pass with locals: port/dr_depth.h.
+dr_patched_copy(src/DETHRACE/common/depth.c
+    "void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {"
+    "#include \"dr_depth.h\"\nvoid DoDepthByShadeTable_upstream(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {")
+list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/depth.c)
+list(APPEND dr_common ${GEN}/src/DETHRACE/common/depth.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_depth.h ${GEN}/src/DETHRACE/common/dr_depth.h COPYONLY)
+endif()
 set(dr_pcall ${GEN}/src/DETHRACE/pc-all/allsys.c ${D}/src/DETHRACE/pc-all/allnet.c)
 set(dr_main ${D}/src/DETHRACE/main.c)
 dr_glob(dr_s3 ${D}/src/S3)
@@ -245,7 +263,10 @@ endif()
 # port-game skill (scaffold.md, "Toolchain traps"): signed char as on x86,
 # GNU C17, tentative definitions, no strict aliasing.
 set(engine_opts -w -std=gnu17 -fcommon -fsigned-char -fno-strict-aliasing -fwrapv
-    -fno-aggressive-loop-optimizations -fpermissive -O2)
+    -fno-aggressive-loop-optimizations -fpermissive -O2
+    # lrintf(), sqrtf() and friends as single instructions: the game never
+    # reads errno after maths, and the results are the same.
+    -fno-math-errno)
 
 # The include folders and defines of each upstream target, per file, so that
 # no upstream header name (device.h, driver.h, ...) can shadow another.
@@ -304,7 +325,8 @@ endif()
 # launcher: port/dr_files.c and port/dr_tanmatsu.c. LoadKeyMapping: the
 # driving keys on the arrows (port/dr_input.c). fread: the profiler's file
 # marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
-foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread
+# BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
+foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()

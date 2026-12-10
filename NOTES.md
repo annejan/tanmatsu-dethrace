@@ -125,6 +125,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
 8. Mapper in 20 specialised copies (port/dr_zpt.h): 0x34c -> 0x150-0x1ee
    bytes each. Race 11-15 fps, game 62-90 ms. Left: mapper 19%, set-up
    14%, ROM soft double 6%, DRAW_ZTI/ZT 7%, fog (depth.c) 4%.
+   Release build of this state played by the human: fine. Public as
+   annejan/tanmatsu-dethrace (4b1236d), CI green.
+9. (not yet on the badge) -fno-math-errno for the engine: lrintf() was a
+   library call, 108 of them in SETUP_FLOAT, now fcvt.w.s. BrTokenType()
+   behind a 256-entry cache (port/dr_os.c, --wrap; 2%). Depth buffer clear
+   with memset (port/dr_memfill.h; 2%). Fog pass with locals and sky pairs
+   skipped (port/dr_depth.h; 4%). Palette conversion with 32-bit stores.
+   Host: fog 2933 frames and mapper 15.7 M scan lines identical.
 
 ## Lessons for the skill
 

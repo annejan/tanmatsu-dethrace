@@ -6,6 +6,7 @@
 // software-only build leaves without a definition.
 
 #include <dirent.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -164,3 +165,28 @@ int gethostname(char* name, size_t len) {
 // port/dr_x87.h: operations on a slot that holds a magic-number sum, done
 // the slow way. Zero in a race (host test).
 unsigned x87_slow_adds;
+
+// BrTokenType() walks BRender's list of every token (several hundred, in
+// PSRAM) for each look-up, and the renderer looks up the type of each
+// token-value pair it is given: 2% of a race (tpk_profiler, build 8). A
+// token's type never changes once it is made, so a small cache in front
+// gives the same answers. Tokens that are not found are not cached: they
+// may be made later.
+uint32_t __real_BrTokenType(uint32_t t);
+
+uint32_t __wrap_BrTokenType(uint32_t t) {
+    static struct {
+        uint32_t token;
+        uint32_t type;
+    } cache[256];
+    const unsigned i = (t ^ (t >> 8)) & 255;
+    if (cache[i].token == t && t != 0) {
+        return cache[i].type;
+    }
+    const uint32_t type = __real_BrTokenType(t);
+    if (type != 0) {
+        cache[i].token = t;
+        cache[i].type  = type;
+    }
+    return type;
+}
