@@ -1,0 +1,55 @@
+Carmageddon for Tanmatsu
+========================
+
+Carmageddon for Tanmatsu is built from dethrace
+(https://github.com/dethrace-labs/dethrace), a reimplementation of
+Carmageddon (Stainless Software, 1997). It needs the data of the original
+game. The parts have these licences. LICENSES/ has every licence text;
+REUSE.toml and the SPDX header of each source file say which file is under
+which.
+
+The app as a whole is under the GNU General Public License, version 3 or
+later (LICENSES/GPL-3.0-or-later.txt), because dethrace is. Each part keeps
+its own licence. All of them allow this combination.
+
+1. dethrace (components/dethrace/dethrace, a git submodule) is copyright
+   the dethrace contributors, under the GNU General Public License,
+   version 3 (its LICENSE). Some libraries come with it:
+   - BRender 1.3.2 (lib/BRender-v1.3.2, a git submodule of dethrace) is
+     copyright (c) 1998 Argonaut Software Limited and the dethrace
+     contributors, under the MIT licence. The app uses its software
+     renderer: softrend, pentprim, the virtual frame buffer and x86emu.
+   - libsmacker (lib/libsmacker) is copyright (C) 2012-2020 Greg Kennedy,
+     under the GNU Lesser General Public License, version 2.1 or later.
+   - inih (lib/inih) is copyright (c) 2009-2020 Ben Hoyt, under the BSD
+     3-clause licence.
+   - stb_vorbis (lib/stb) is by Sean Barrett, in the public domain or under
+     the MIT licence, as the user chooses. This app uses it under the MIT
+     licence.
+   The app does not use dethrace's miniaudio, SDL or OpenGL code.
+
+2. tanmatsu-port-kit (port-kit, a git submodule) is copyright (c) 2026
+   Anne Jan Brouwer. The SPDX header of each of its files gives the
+   licence: GPL-3.0-or-later, MIT, BSD-2-Clause, or Unlicense OR CC0-1.0.
+
+3. The Tanmatsu port (main, components/dethrace/port, the build files and
+   tools) is copyright (c) 2026 Anne Jan Brouwer. The SPDX header of each
+   file gives its licence:
+   - GPL-3.0-or-later: the platform layer, sound, CD music, input, files,
+     the SD card read cache, the x87 stack (port/dr_x87*.h), the native
+     texture mapper wrapper (port/dr_zpt.h), main/main.c and
+     tools/gen_zpt_native.py.
+   - MIT: port/dr_zpt_native.h, made by tools/gen_zpt_native.py from
+     BRender's drivers/pentprim/fti8pizp.c, and the files without an SPDX
+     header (REUSE.toml).
+   - CC0-1.0: the top-level CMakeLists.txt and Makefile, from the
+     Tanmatsu template, and dependencies.lock.
+
+4. At build time the app is linked with ESP-IDF (Apache-2.0), the Tanmatsu
+   board support package badge-bsp (MIT), pax-gfx (MIT), badgeteam
+   hid-host (MIT) and the ESP-IDF USB host HID driver (Apache-2.0). The
+   ESP-IDF component manager fetches them; they keep their own licence
+   files.
+
+Carmageddon and its data are copyright Stainless Software and its
+successors. Neither this repository nor the app contains any game data.

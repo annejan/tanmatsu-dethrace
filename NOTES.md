@@ -1,0 +1,175 @@
+# tanmatsu-dethrace: working notes
+
+Carmageddon (1997) on the Tanmatsu badge with dethrace, the
+reimplementation by dethrace-labs. These notes survive context loss: read
+them first.
+
+## The human's answers
+
+- 2026-12-10: data is the Steam Carmageddon Max Pack, installed at
+  `~/.local/share/Steam/steamapps/common/Carmageddon1/`. `CARMA/` (343 MB:
+  `DATA/` 193 MB, `MUSIC/Track02..09.ogg` 28 MB) is Carmageddon; `CARSPLAT/`
+  (232 MB) is the Splat Pack.
+- 2026-12-10: "yes" to the defaults: dethrace, 320x200 first (640x480 later
+  as a run-time switch once measured), GPL-3.0 with REUSE, public repository
+  once it plays (push only on the human's word), install on the SD card when
+  app flash is tight, game data onto the card with a card reader.
+- 2026-12-10: "learn ../tanmatsu-skills": the skills in `~/.claude/skills`
+  are symlinks into that checkout (0.5.0). Use its MCP server for the badge.
+
+## Decisions
+
+- Engine: dethrace, submodule `components/dethrace/dethrace` (pinned at
+  74cc647), with BRender 1.3.2 as its own submodule (d874c6f). Never edited.
+- Platform kit: annejan/tanmatsu-port-kit as submodule `port-kit/`
+  (f4ace9c). First port that uses the kit: report what broke to the skill.
+- No SDL. dethrace's platform layer is one struct (`tHarness_platform`,
+  `src/harness/include/harness/hooks.h`), its OS layer is
+  `src/harness/include/harness/os.h`, its audio layer is
+  `src/harness/include/harness/audio.h`. The port supplies all three in
+  `components/dethrace/port/`.
+- Renderer: BRender software (`virtualframebuffer`, softrend, pentprim),
+  8-bit palettised frames, converted and scaled by the PPA.
+- No network play (`DETHRACE_NET_ENABLED` off).
+- Slug `com.annejan.dethrace`, title "Dethrace", data folder `/carma` on
+  the card (Splat Pack: `/carmsplat`, later).
+
+- Audio (scout report, 2026-12-10): own `AudioBackend_*` in
+  `port/dr_audio.c` on `tpk_audio` (pull callback, 44100 Hz), not
+  `tpk_audio_ring` (dethrace is paced by its clock). Integer mixer, 20
+  static voices, u8 mono samples (16000 and 22255 Hz) resampled with a
+  16.16 step and linear interpolation. Implement `SetVolumeSeparate`
+  (S3 then skips SetVolume/SetPan). The type struct is a handle into the
+  static voice table: `S3UnbindChannels` frees it without a StopSample
+  (`S3/s3.c:611`). StopSample takes the mixer lock (S3 frees the data
+  right after). CD music: `MUSIC/Track0N.ogg`, 44.1 kHz stereo, no loop,
+  the game picks the next track; reuse Shadow Warrior's `sw_cd.c`
+  (stb_vorbis) but load off the game thread. Track09.ogg is 4 s long.
+  Smacker streams: non-blocking ring, drop on overflow. Steam
+  `DATA/CUTSCENE` is empty: no cutscenes to play.
+
+- Harness (scout report, 2026-12-10): the game is single-threaded. The
+  platform list in `harness.c:28` is static: build with
+  `DETHRACE_PLATFORM_SDL2` defined, leave `sdl2.c` out, and define our own
+  `const tPlatform_bootstrap SDL2_bootstrap` in `port/dr_platform.c`.
+  The real present is `Swap(back_buffer)` (virtualfb double buffer, 8-bit,
+  320x200 or 640x480). `PaletteChanged` must present the last frame again:
+  palette fades depend on it. The key bitmap is 256 bits of PC set 1 / DIK
+  codes (0x80 for E0 keys) and the game reads it only through the key
+  handler: call it after every key change. Frame limit (60) lives in the
+  platform's Swap. No mouse needed. `GetTicks` is ms.
+- Paths: the game builds absolute paths from `getcwd()` and also opens
+  relative ones (`DATA/...`, `MUSIC/Track0N.ogg`, `DIAGNOST.TXT`). The badge
+  has no working directory: wrap `getcwd`/`chdir` and the relative-path
+  libc calls (fopen, access, stat, opendir, remove, rename, mkdir) to the
+  data folder. FAT is case-insensitive, so no name search.
+- Writes into the data folder: OPTIONS.TXT, DATA/KEYMAP_N.TXT,
+  DATA/SAVEGAME/SAVE0-9.
+- `DETHRACE_NET_ENABLED` is dead: `pc-all/allnet.c` always builds and uses
+  lwIP sockets only when network play is chosen. Our OS layer stubs the
+  adapter functions.
+- `exit()` paths: `PDShutdownSystem` (normal quit), `Usage`. Wrap `exit`
+  to go back to the launcher. `abort` from `LOG_PANIC`/`NOT_IMPLEMENTED`.
+- Keys missing on the badge that the default keymap (KEYMAP_0) needs: the
+  keypad (steering KP4/6, throttle KP8/2), KP_Enter (replay), Insert
+  (recovery), KP- (pedestrians), Del/End/PgDn (buy armour/power/offense),
+  F7-F12 (mostly edit and cheat). Replay uses KP keys, PgUp/PgDn, Home/End.
+
+- Video and cross-build (scout, 2026-12-10): 261 upstream files compile
+  for riscv32 unchanged. BRender's x86emu keeps the x87 stack as `long
+  double` (128-bit soft float on riscv32): patched copy of `x86emu.h` and
+  `x86emu.c` with `double` (the code sets 53-bit precision). Software mode
+  sets `gNo_voodoo=1`, so 320x200 unless `-hires` / `Hires=1`.
+- Memory (native heaptrack, hi-res): no fixed pool, plain malloc. In a race
+  about 22 MB of game data plus a 14.4 MB replay buffer
+  (`PDAllocateActionReplayBuffer`, `lba = 15000000`). Patched to
+  `DR_REPLAY_BYTES` = 6 MB. Hot spots natively: ScanlineRender_ZPT_I8_D16
+  40%, DRAW_ZTI_I8_D16_POW2 12%, DoDepthByShadeTable 5.5%. BR_SIN/COS/SQRT
+  use double (per vertex/frame, not per pixel).
+- AppFS on the badge (2026-12-10): 5 pages free, app is 29: install on the
+  SD card (`/sd/apps/com.annejan.dethrace`).
+
+## Badge protocol
+
+- Tanmatsu MCP server: `badge_claim` (with `sd_folders`) before any upload,
+  `appfs_install`, `app_start`, `badge_release` after. Ask the human when no
+  MCP server is up.
+
+## To do (asked by the human)
+
+- USB game controller support (2026-12-10: "a bit later on"). badge_hid
+  already runs for keyboards; see input.md for gamepads.
+
+## Builds
+
+Race fps from the heartbeat (made = shown), loading = race load in s.
+
+1. 5051139ab: first boot. Data found, menus, music, race: 8-12 fps, game
+   100-130 ms a frame; race load about 40 s.
+2. (profiler) tpk_profiler on the game task, file marks in fopen/fread;
+   profile.bin written at quit. Race: ScanlineRender_ZPT 24%, x87 set-up
+   in software double 17%, palette fades re-present (menus only).
+3. ef77e9adb: x87 stack in float (port/dr_x87.h, magic-number adds kept
+   exact at the store). Set-up 21% -> 15%. Host: 0 slow adds, same picture.
+4. 6c27b0144: ScanlineRender_ZPT native (tools/gen_zpt_native.py: registers
+   and work.tsl as locals), 19.9 M scan lines identical on the host. Camera
+   keys (actions 30-33) moved to Fn+8/2/4/6. First run: stall detector
+   fired at 30 s while a race loaded (fopen dir walks), not a crash.
+5. fopen counts as progress; SD read cache (tanmatsu-xcom sdcache): race
+   load 40 s -> 28 s, 24859 hits / 810 misses. Race 10-17 fps.
+6. Set-up functions with local registers and x87 stack
+   (port/dr_x87_local.h); x87 helpers take the state as a parameter.
+   SETUP_FLOAT_PARAM 7% -> 2%.
+7. work, workspace, registers in internal RAM (linker.lf); size params
+   local in the mapper; DRAW_ZTI/DRAW_ZT with local registers.
+8. Mapper in 20 specialised copies (port/dr_zpt.h): 0x34c -> 0x150-0x1ee
+   bytes each. Race 11-15 fps, game 62-90 ms. Left: mapper 19%, set-up
+   14%, ROM soft double 6%, DRAW_ZTI/ZT 7%, fog (depth.c) 4%.
+
+## Lessons for the skill
+
+- asm-to-C engines (BRender pentprim, x86emu): the emulated registers are
+  globals, so every "instruction" is a load and a store, and byte stores
+  through `uint8_t*` make the compiler reload every global after each
+  pixel. Shadowing the globals with locals of the same names at function
+  entry (`x86_reg eax = *g_eax` ...) needs no rewrite and keeps the code
+  bit-identical: check it by running both versions on every scan line on
+  the host. Source: port/dr_zpt.h, port/dr_x87_local.h. Badge: yes (mapper
+  24% -> 19%, set-up 21% -> 14%). Belongs: symptoms.md (slow), scaffold.md.
+- A generic "static inline" function with direction arguments that GCC does
+  not inline tests them on every pixel. Specialise into a few noinline
+  copies with constant arguments (the assembly had one per macro
+  expansion). Source: port/dr_zpt.h (20 copies, 40% fewer instructions
+  each). Badge: yes. Belongs: symptoms.md.
+- The x87 magic-number conversion (add 1.5*2^E, store, read low word)
+  cannot run in float, but can be kept exact: mark the slot with the
+  magic number and build the stored bits from the float at the store.
+  Source: port/dr_x87.h. Badge: yes. Belongs: scaffold.md (toolchain traps).
+- A stall detector fed only by the event pump fires during a long load
+  (Carmageddon race: 40 s of fopen with no poll). Feed it from the file
+  open wrapper too. Source: port/dr_files.c. Badge: yes (build 4).
+  Belongs: diagnostics.md.
+
+- An engine whose platform list is a static array of `extern` bootstraps
+  (dethrace `harness.c:28`) takes the port's own platform by defining the
+  symbol it already looks for (`SDL2_bootstrap`) with the SDL file left
+  out: no patch. Source: components/dethrace/port/dr_platform.c. Badge: not
+  yet. Belongs: scaffold.md.
+- BRender's pentprim rasterisers run x86 assembly turned into C over
+  x86emu, whose x87 stack is `long double`: 128-bit soft float on riscv32
+  (`__multf3` per triangle set-up). A patched copy of the header with
+  `double` takes it out; `nm` on the ELF shows whether `__multf3` is left.
+  Source: components/dethrace/CMakeLists.txt, x86emu patch. Badge: not yet.
+  Belongs: scaffold.md (toolchain traps).
+- First use of tanmatsu-port-kit (f4ace9c): `tpk_display` takes RGB565
+  pictures only (no L8 path), so an 8-bit engine converts on the CPU;
+  the kit's `sdkconfigs/tanmatsu` lacks `SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`,
+  `SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY` and `SPIRAM_MALLOC_ALWAYSINTERNAL`.
+  Source: sdkconfigs/tanmatsu, dr_platform.c. Badge: not yet. Belongs:
+  port-kit README.
+- Mapping missing keypad keys by rewriting scancodes breaks text entry
+  when the engine treats arrows and keypad differently (dethrace
+  `TypeKey()`, input.c:819): change the engine's key map after it loads
+  instead. Source: dr_input.c `__wrap_LoadKeyMapping` (review finding).
+  Badge: not yet. Belongs: input.md.
+

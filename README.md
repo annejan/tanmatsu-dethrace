@@ -1,0 +1,124 @@
+# Carmageddon for Tanmatsu
+
+Carmageddon (Stainless Software, 1997) on
+[dethrace](https://github.com/dethrace-labs/dethrace), for the
+[Tanmatsu](https://tanmatsu.cloud) badge (ESP32-P4). dethrace is a
+reimplementation of the Carmageddon engine, with BRender's software
+renderer. The game needs the data of the original game. CD music plays from
+the Ogg Vorbis tracks of the Steam edition.
+
+Status, version 0.1.0, played on a Tanmatsu:
+
+- The menus, the races, the sound effects and the music work.
+- Races run at 11 to 15 frames a second at 320x200. Loading a race takes
+  about 30 seconds.
+- Not tested yet: the Splat Pack, long play, saved games over many
+  sessions, the replay, network play (not supported).
+- To do: a USB game controller, 640x480.
+
+This is a port, not a copy of the game: bring your own game data.
+
+## Game data
+
+This repository and the app do not include game data. Buy Carmageddon, for
+example "Carmageddon Max Pack" on Steam or GOG. That is the tested edition.
+In the Steam folder the game is `Carmageddon1/CARMA`.
+
+The data goes in the folder `/carma` on the SD card (the app sees it as
+`/sd/carma`). Put the card in a card reader on your computer and copy these
+two folders of `CARMA`:
+
+```
+carma/
+  DATA/      all of it
+  MUSIC/     Track02.ogg and the other tracks (optional: no music without)
+```
+
+Leave out the DOS and Windows programs. The names may be in any case.
+
+The game writes its settings and saved games in `/carma`. The debug build
+writes its log in `/dethrace`.
+
+If the data is missing, the app says where to put it and goes back to the
+launcher on a key.
+
+## Controls
+
+| Key | In the game |
+|---|---|
+| Arrows | accelerate, brake, steer; menus |
+| Left or middle space bar | handbrake |
+| Right space bar | recovery |
+| Enter, Esc | menu choice, back |
+| Fn + 8, 2, 4, 6 | look forward, back, left, right |
+| Fn + F1 to F6 | F7 to F12 |
+| Fn + up, down | Page Up, Page Down (Page Down: buy offence) |
+| Fn + left, right | Home, End (End: buy power) |
+| Fn + Backspace | Delete (buy armour) |
+| Fn + Tab | Insert (recovery) |
+| Fn + Enter | keypad Enter (replay) |
+| Fn + 1 to 9, 0 | keypad 1 to 9, 0 |
+| Fn + - and = | keypad - (pedestrians) and keypad + |
+| Volume keys | speaker volume |
+| Power button | leave the game |
+
+The other keys are Carmageddon's own (`DATA/KEYMAP_0.TXT`). A USB keyboard
+works too.
+
+## Install
+
+From the app repository with the Tanmatsu launcher, when it is there. Or
+build it yourself:
+
+```
+git clone --recursive https://github.com/annejan/tanmatsu-dethrace
+cd tanmatsu-dethrace
+echo /path/to/esp-idf > .IDF_PATH   # ESP-IDF v6.0.2
+make build                          # debug build: build/tanmatsu/application.bin
+make badgelink                      # get the badgelink tool, once
+make install                        # the app to AppFS over badgelink (1.9 MB)
+make run                            # start it
+```
+
+When AppFS is full, `make install-sd` puts the app on the SD card in
+`/sd/apps/com.annejan.dethrace`. The launcher copies it into AppFS when it
+starts.
+
+The debug build writes `/sd/dethrace/log.txt`: a line every few seconds with
+the free memory and the frame rate, and after a crash the place of the
+crash. It also writes the game's own messages to `stdout.txt` and, when you
+leave the game, a profile of the last minute to `profile.bin`.
+`make build RELEASE=1` makes the release build (`build/tanmatsu-release`),
+without these.
+
+## How it works
+
+- Upstream dethrace and BRender stay unchanged, as git submodules. The
+  build changes them from outside: `components/dethrace/CMakeLists.txt`
+  patches copies of a few files at configure time and wraps functions with
+  `-Wl,--wrap`.
+- `components/dethrace/port` is the platform layer: display (the PPA scales
+  the 8-bit picture to the panel), sound, CD music from Ogg Vorbis files,
+  keyboard, files on the SD card, an SD card read cache.
+- BRender's rasterisers are x86 assembly turned into C over an x86
+  emulator. The port makes them faster without changing a pixel:
+  - The x87 stack runs in `float` instead of `double` (the ESP32-P4 has no
+    hardware `double`). The magic-number conversions stay exact
+    (`port/dr_x87.h`).
+  - The emulated registers are local variables in the hot functions
+    (`port/dr_x87_local.h`, `tools/gen_zpt_native.py`).
+  - The perspective texture mapper is split into 20 copies, one for each
+    direction and blend mode (`port/dr_zpt.h`).
+  Each change was checked on a PC: both versions draw every scan line of a
+  race, and the result must be the same.
+- `NOTES.md` has the decisions, the list of builds with what each changed,
+  and what was measured.
+
+## Licence
+
+GPL-3.0-or-later, because dethrace is. The parts keep their own licences:
+see `LICENSE` and `REUSE.toml`. `tools/reuse-check.sh` checks the
+repository with [REUSE](https://reuse.software).
+
+Carmageddon is a trademark of its owners. This project is not affiliated
+with them.

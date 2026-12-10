@@ -1,0 +1,259 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Starts dethrace on its own task and gives it a way out: exit() and the
+// power button go back to the launcher. The shape is tanmatsu-shadowwarrior's
+// port/sw_tanmatsu.c (11e5f4c); the heartbeat logs free sizes only, as
+// tanmatsu-fallout's heartbeat_task() does (a2c5c46).
+
+#include "dr_tanmatsu.h"
+
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "badge_hid_host.h"
+#include "bsp/device.h"
+#include "bsp/power.h"
+#include "dr_audio.h"
+#include "dr_input.h"
+#include "dr_platform.h"
+#include "dr_sdcache.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+#include "tpk_crashlog.h"
+#include "tpk_display.h"
+#include "tpk_profiler.h"
+#include "tpk_sdlog.h"
+
+static const char TAG[] = "dethrace";
+
+// The game keeps big structures on the stack in places (loading a race, the
+// options screens). The stack lives in PSRAM.
+#define GAME_STACK_SIZE  (256 * 1024)
+// How long the game gets to stop after the power button.
+#define LEAVE_TIMEOUT_MS 5000
+
+// dethrace's main(), renamed by components/dethrace/CMakeLists.txt.
+extern int dethrace_main(int argc, char* argv[]);
+
+static TaskHandle_t game_handle;
+static dr_fatal_fn  show_error;
+static char         game_dir[128];
+static atomic_bool  exiting;
+
+const char* dr_game_dir(void) {
+    return game_dir;
+}
+
+__attribute__((noreturn)) void __wrap_exit(int status);
+
+static void game_task(void* arg) {
+    (void)arg;
+    // --dir sets the game's folder (Harness_DetectAndSetWorkingDirectory):
+    // the harness then chdir()s there, which port/dr_files.c keeps.
+    // No signal handler: there are no POSIX signals here.
+    static char* argv[] = {"dethrace", "--dir", game_dir, "--no-signal-handler", NULL};
+    ESP_LOGI(TAG, "Starting dethrace, data in %s", game_dir);
+    tpk_sdlog_flush();
+    int result = dethrace_main(4, argv);
+    ESP_LOGI(TAG, "The game returned %d", result);
+    __wrap_exit(result);
+}
+
+// A failed allocation is logged at once, at most 5 lines a second
+// (tanmatsu-fallout: alloc_failed(), a2c5c46).
+static void alloc_failed(size_t size, uint32_t caps, const char* function) {
+    static int64_t window_us;
+    static int     lines;
+    const int64_t  now = esp_timer_get_time();
+    if (now - window_us > 1000000) {
+        window_us = now;
+        lines     = 0;
+    }
+    if (++lines > 5) {
+        return;
+    }
+    ESP_LOGW(TAG, "Allocation of %u bytes (caps 0x%x) failed in %s; internal %u free, PSRAM %u free", (unsigned)size,
+             (unsigned)caps, function ? function : "?", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+#ifndef DETHRACE_RELEASE
+// Every few seconds: free memory, the game's stack, and the frame split.
+// Free sizes only: walking the heap for the largest block every few
+// seconds made the panel blink in tanmatsu-fallout (symptoms.md, section 5).
+static void heartbeat_task(void* arg) {
+    (void)arg;
+    uint32_t last_shown = 0;
+    int64_t  last_us    = esp_timer_get_time();
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(4000));
+        const int64_t       now = esp_timer_get_time();
+        tpk_display_stats_t shown;
+        tpk_display_get_stats(&shown);
+        dr_frame_stats_t frames;
+        dr_platform_take_stats(&frames);
+        const float secs = (float)(now - last_us) / 1e6f;
+        ESP_LOGI(TAG,
+                 "alive: %.1f frames/s made, %.1f shown; game %.1f ms, convert %.1f ms, wait %.1f ms a frame; "
+                 "internal %u free, PSRAM %u free, game stack %u left",
+                 frames.frames / secs, (float)(shown.presented - last_shown) / secs,
+                 frames.frames ? frames.game_us / 1000.0f / frames.frames : 0.0f,
+                 frames.frames ? frames.convert_us / 1000.0f / frames.frames : 0.0f,
+                 frames.frames ? frames.wait_us / 1000.0f / frames.frames : 0.0f,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                 game_handle ? (unsigned)uxTaskGetStackHighWaterMark(game_handle) : 0u);
+        last_shown = shown.presented;
+        last_us    = now;
+        fflush(stdout);
+        fsync(fileno(stdout));
+        tpk_sdlog_sync();
+    }
+}
+#endif
+
+void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
+    show_error = fatal;
+    strlcpy(game_dir, dir, sizeof(game_dir));
+#if CONFIG_PM_ENABLE
+    // The sdkconfig turns on frequency scaling. The game wants full speed.
+    static esp_pm_lock_handle_t pm_lock;
+    if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "dethrace", &pm_lock) == ESP_OK) {
+        esp_pm_lock_acquire(pm_lock);
+    }
+#endif
+    heap_caps_register_failed_alloc_callback(alloc_failed);
+
+    if (dr_audio_init() != 0) {
+        ESP_LOGW(TAG, "No sound");
+    }
+    dr_input_start();
+
+    BaseType_t res = xTaskCreatePinnedToCoreWithCaps(game_task, "dr-game", GAME_STACK_SIZE, NULL, 5, &game_handle, 0,
+                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (res != pdPASS) {
+        ESP_LOGE(TAG, "Could not start the game task");
+        if (show_error != NULL) {
+            show_error("Not enough memory to start the game.");
+        }
+        dr_tanmatsu_quit();
+    }
+#ifndef DETHRACE_RELEASE
+    xTaskCreatePinnedToCore(heartbeat_task, "dr-heartbeat", 3072, NULL, 2, NULL, 1);
+    // The last minute before the quit: DR_PROFILE_FILE, for
+    // port-kit/tools/profile_report.py.
+    if (game_handle != NULL) {
+        tpk_profiler_start(game_handle, 0);
+    }
+#endif
+    tpk_crashlog_watch();
+}
+
+void dr_tanmatsu_quit(void) {
+    // The game that stops and the power button's timer can both get here.
+    static atomic_flag quitting = ATOMIC_FLAG_INIT;
+    if (atomic_flag_test_and_set(&quitting)) {
+        for (;;) {
+            vTaskDelay(portMAX_DELAY);
+        }
+    }
+    tpk_crashlog_pause(true);
+    ESP_LOGI(TAG, "Quitting to the launcher");
+#ifndef DETHRACE_RELEASE
+    tpk_profiler_stop(DR_DATA_DIR "/profile.bin");
+#endif
+    sdcache_report();
+    fflush(stdout);
+    fflush(stderr);
+    fsync(fileno(stdout));
+    // Nothing may keep running that could hold the badge on a blank screen:
+    // the sound, the last picture, USB (tanmatsu-supaplex efae91c).
+    dr_audio_shutdown();
+    if (!tpk_display_present_wait_ms(500)) {
+        ESP_LOGW(TAG, "The last picture did not finish in 500 ms");
+    }
+    dr_input_stop();
+    if (badge_hid_deinit() == ESP_OK) {
+        bsp_power_set_usb_host_boost_enabled(false);
+    }
+    tpk_sdlog_flush();
+    tpk_sdlog_stop();
+    bsp_device_restart_to_launcher();
+    for (;;) {
+        vTaskDelay(portMAX_DELAY);
+    }
+}
+
+// The power button: the game quits at its next event poll (QuitGame()). A
+// game that is loading or hangs does not poll: this task waits, then goes.
+// A second press wakes it at once. The quit runs here, never on the input
+// task, whose stack is small.
+static TaskHandle_t leave_handle;
+
+static void leave_task(void* arg) {
+    (void)arg;
+    const bool pressed_again = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(LEAVE_TIMEOUT_MS)) != 0;
+    if (pressed_again || !atomic_load(&exiting)) {
+        if (!pressed_again) {
+            ESP_LOGW(TAG, "The game did not stop in %d ms", LEAVE_TIMEOUT_MS);
+        }
+        dr_tanmatsu_quit();
+    }
+    vTaskDelete(NULL);
+}
+
+void dr_tanmatsu_leave(void) {
+    if (leave_handle != NULL) {
+        ESP_LOGI(TAG, "Power button again: leaving now");
+        xTaskNotifyGive(leave_handle);
+        return;
+    }
+    ESP_LOGI(TAG, "Power button: asking the game to quit");
+    dr_platform_ask_quit();
+    // 8 KB: the quit flushes files and stops USB on this stack.
+    if (xTaskCreatePinnedToCore(leave_task, "dr-leave", 8192, NULL, 7, &leave_handle, 1) != pdPASS) {
+        leave_handle = NULL;
+    }
+}
+
+// The game calls exit() when the player quits (PDShutdownSystem) and after
+// a fatal error, whose text the platform's ShowErrorMessage kept
+// (dr_platform_error_text()). Linked with -Wl,--wrap=exit.
+__attribute__((noreturn)) void __wrap_exit(int status) {
+    static TaskHandle_t exit_task;
+    ESP_LOGI(TAG, "exit(%d)", status);
+    if (atomic_exchange(&exiting, true)) {
+        if (xTaskGetCurrentTaskHandle() == exit_task) {
+            dr_tanmatsu_quit();
+        }
+        for (;;) {
+            vTaskDelay(portMAX_DELAY);
+        }
+    }
+    exit_task        = xTaskGetCurrentTaskHandle();
+    const char* text = dr_platform_error_text();
+    if (text == NULL && status != 0) {
+        text = "The game stopped. See log.txt and stdout.txt in /dethrace on the SD card.";
+    }
+    if (text != NULL && show_error != NULL) {
+        tpk_crashlog_pause(true);
+        dr_audio_shutdown();
+        fflush(stdout);
+        tpk_sdlog_flush();
+        tpk_display_present_wait_ms(500);
+        dr_input_stop();
+        show_error(text);  // waits for a key and goes to the launcher
+    }
+    dr_tanmatsu_quit();
+}

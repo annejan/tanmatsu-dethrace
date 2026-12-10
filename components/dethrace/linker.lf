@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# dethrace and BRender keep their state in static arrays. Internal SRAM
+# cannot hold that next to ESP-IDF, so the .bss of the engine goes to PSRAM.
+# Needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y.
+#
+# ESP-IDF's own extram_bss scheme lives in esp_wifi's linker.lf, which is only
+# part of the build when Wi-Fi is, so this component brings its own.
+#
+# The port's own files keep their static data in internal RAM: the mixer and
+# the input state are used all the time, and from other tasks. A name here is
+# the name of a source file without its ending, for that one file only.
+# BRender's rasterisers step through work (work.c), workspace (fpsetup.c)
+# and the emulated registers (x86emu.c) on every pixel: 1.2 KB, internal.
+
+[scheme:dr_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:dethrace]
+archive: libdethrace.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (dr_extram_bss)
+        dr_audio (default)
+        dr_cd (default)
+        dr_files (default)
+        dr_os (default)
+        dr_input (default)
+        dr_platform (default)
+        dr_tanmatsu (default)
+        dr_sdcache (default)
+        work (default)
+        fpsetup (default)
+        pfpsetup (default)
+        x86emu (default)

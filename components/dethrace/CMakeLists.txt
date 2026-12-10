@@ -1,0 +1,310 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# dethrace (Carmageddon) as an ESP-IDF component.
+#
+# The game, BRender 1.3.2, S3 (sound), smackw32, libsmacker and inih come
+# from the dethrace/ submodule, unchanged. Upstream builds with CMake; this
+# file lists the same sources as upstream's targets, with these differences:
+#  - no SDL: port/dr_platform.c is the platform (it defines SDL2_bootstrap,
+#    the name harness.c looks for when DETHRACE_PLATFORM_SDL2 is set);
+#  - no miniaudio: port/dr_audio.c is the audio backend;
+#  - port/dr_os.c takes the place of src/harness/os/*.c;
+#  - BRender: only the software renderer (softrend, pentprim, virtual_fb),
+#    no glrend, 3dfx, ddraw, mcga or vesa;
+#  - x86emu: the x87 stack is double, not long double (see below).
+
+set(D ${CMAKE_CURRENT_LIST_DIR}/dethrace)
+set(BR ${D}/lib/BRender-v1.3.2)
+set(GEN ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set(P ${CMAKE_CURRENT_LIST_DIR}/port)
+
+if(NOT EXISTS ${D}/src/DETHRACE/common/main.c OR NOT EXISTS ${BR}/core/fw/brbegin.c)
+    message(FATAL_ERROR "dethrace is missing. Run: git submodule update --init --recursive")
+endif()
+
+# Build a patched copy of the upstream source file ${rel} (a path in
+# dethrace/). The other arguments are pairs of text to find and text to put
+# in its place. A text must be found exactly once, or the configure step
+# stops: an upstream change cannot drop a patch without a message.
+#
+# Rules for the texts (from tanmatsu-shadowwarrior's sw_patched_copy()):
+#  - no semicolon: CMake would take the text for two;
+#  - square brackets only in pairs, for the same reason;
+#  - all on one line: some upstream files have DOS line ends;
+#  - one call for a file, with all its pairs.
+function(dr_patched_copy rel)
+    if(CMAKE_BUILD_EARLY_EXPANSION)
+        return()
+    endif()
+    get_property(done GLOBAL PROPERTY DR_PATCHED_FILES)
+    if(rel IN_LIST done)
+        message(FATAL_ERROR "${rel} is patched twice: put all its pairs in one dr_patched_copy()")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY DR_PATCHED_FILES ${rel})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${D}/${rel})
+    file(READ ${D}/${rel} text)
+    set(pairs ${ARGN})
+    list(LENGTH pairs n)
+    math(EXPR odd "${n} % 2")
+    if(n EQUAL 0 OR odd)
+        message(FATAL_ERROR "${rel}: the patch texts do not come in pairs. A semicolon or a single square bracket in a text?")
+    endif()
+    math(EXPR last "${n} - 1")
+    foreach(i RANGE 0 ${last} 2)
+        math(EXPR j "${i} + 1")
+        list(GET pairs ${i} from)
+        list(GET pairs ${j} to)
+        string(FIND "${text}" "${from}" at)
+        if(at EQUAL -1)
+            message(FATAL_ERROR "${rel} changed upstream: \"${from}\" is gone. Check the patch in ${CMAKE_CURRENT_LIST_FILE}")
+        endif()
+        string(FIND "${text}" "${from}" rat REVERSE)
+        if(NOT rat EQUAL at)
+            message(FATAL_ERROR "${rel}: \"${from}\" is there more than once. Make the text longer.")
+        endif()
+        string(REPLACE "${from}" "${to}" text "${text}")
+    endforeach()
+    file(WRITE ${GEN}/${rel}.new "${text}")
+    configure_file(${GEN}/${rel}.new ${GEN}/${rel} COPYONLY)
+endfunction()
+
+# Sources of one upstream folder: every .c file, without the ones named.
+function(dr_glob out dir)
+    file(GLOB files ${dir}/*.c)
+    foreach(skip ${ARGN})
+        list(REMOVE_ITEM files ${dir}/${skip})
+    endforeach()
+    set(${out} ${files} PARENT_SCOPE)
+endfunction()
+
+# --- BRender -------------------------------------------------------------
+
+# The lists of upstream's BRender CMake files (core/*/CMakeLists.txt,
+# drivers/*/CMakeLists.txt), read off a native build's compile commands.
+dr_glob(br_fmt      ${BR}/core/fmt)
+dr_glob(br_fw       ${BR}/core/fw foo.c)
+dr_glob(br_host     ${BR}/core/host ports.c)
+dr_glob(br_math     ${BR}/core/math)
+dr_glob(br_nulldev  ${BR}/core/nulldev)
+dr_glob(br_pixelmap ${BR}/core/pixelmap)
+dr_glob(br_std      ${BR}/core/std)
+dr_glob(br_v1db     ${BR}/core/v1db horizon.c ot_trav.c query.c)
+dr_glob(br_softrend ${BR}/drivers/softrend)
+# prim_*.c, prm_*.c and mmx_*.c are included by match.c, not compiled alone.
+file(GLOB br_pentprim ${BR}/drivers/pentprim/*.c)
+list(FILTER br_pentprim EXCLUDE REGEX "/(prim_|prm_|mmx_)[^/]*\\.c$")
+# The perspective texture mapper, native: port/dr_zpt_native.h (made by
+# tools/gen_zpt_native.py) and port/dr_zpt.h, around the original.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c
+    "static inline void ScanlineRender_ZPT_I8_D16(int dirn,"
+    "#include \"dr_zpt_native.h\"\nstatic inline void ScanlineRender_ZPT_I8_D16_emulated(int dirn,"
+    "static inline void ScanlineRender_ZPTI_I8_D16(int dirn,"
+    "#include \"dr_zpt.h\"\nstatic inline void ScanlineRender_ZPTI_I8_D16(int dirn,")
+# Triangle set-up with local registers: port/dr_x87_local.h.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fpsetup.c
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{"
+    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
+    "return FPSETUP_EMPTY_TRIANGLE" "return DR_REGS_OUT, FPSETUP_EMPTY_TRIANGLE"
+    "return FPSETUP_SUCCESS" "return DR_REGS_OUT, FPSETUP_SUCCESS"
+    "void SETUP_FLOAT_PARAM(int comp, char *param /*unused*/, fp64_t *s_p, fp64_t *d_p_x, uint32_t conv, int is_unsigned)\n{"
+    "void SETUP_FLOAT_PARAM(int comp, char *param /*unused*/, fp64_t *s_p, fp64_t *d_p_x, uint32_t conv, int is_unsigned)\n{\n    DR_REGS_IN"
+    "}\n\n// SETUP_FLAGS macro" "DR_REGS_OUT_STMT\n}\n\n// SETUP_FLAGS macro")
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/pfpsetup.c
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{"
+    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
+    "return FPSETUP_EMPTY_TRIANGLE" "return DR_REGS_OUT, FPSETUP_EMPTY_TRIANGLE"
+    "return FPSETUP_SUCCESS" "return DR_REGS_OUT, FPSETUP_SUCCESS"
+    "void SETUP_FLOAT_UV_PERSPECTIVE() {" "void SETUP_FLOAT_UV_PERSPECTIVE() {\n    DR_REGS_IN"
+    "}\n\nvoid TriangleSetup_ZPT(" "DR_REGS_OUT_STMT\n}\n\nvoid TriangleSetup_ZPT(")
+# The lit and unlit power-of-two rasterisers set every register before they
+# read it, and their caller reads none after: local registers, no copy back.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2lit.c
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "void DRAW_ZTI_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
+    "void DRAW_ZTI_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2unl.c
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "void DRAW_ZT_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
+    "void DRAW_ZT_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
+foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c)
+    list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/${f})
+    list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${f})
+endforeach()
+list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/fti8pizp.c)
+list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    foreach(h dr_zpt_native.h dr_zpt.h dr_x87_local.h)
+        configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
+    endforeach()
+endif()
+dr_glob(br_vfb      ${BR}/drivers/virtual_fb)
+
+# x86emu holds the x87 FPU stack of the pentprim rasterisers, which are
+# x86 assembly turned into C. Upstream declares it long double: 80 bits on
+# x86, but 128-bit software floating point on riscv32 (__addtf3, __multf3
+# for every triangle set-up). The code sets the FPU to 53-bit precision
+# (fp_double_cw in fpsetup.c) and converts with double magic numbers, so
+# double gives the same results. float would not.
+#
+# Every user includes the header as "x86emu.h" through the include path,
+# and x86emu.c as "include/x86emu.h": the patched copies of both, side by
+# side in generated/, take the place of the upstream folder.
+# The x87 stack in single precision: port/dr_x87.h replaces the state
+# struct and the FPU macros (upstream: long double, software on the P4).
+dr_patched_copy(lib/BRender-v1.3.2/x86emu/include/x86emu.h
+    "typedef struct x86emu_state_t {" "#include \"dr_x87.h\"\n#if 0 /* port/dr_x87.h */\ntypedef struct x86emu_state_t {"
+    "#define CMP(val1, val2)" "#endif /* port/dr_x87.h */\n#define CMP(val1, val2)")
+dr_patched_copy(lib/BRender-v1.3.2/x86emu/x86emu.c
+    "#include \"include/x86emu.h\"" "#include \"include/x86emu.h\" /* the patched copy */")
+set(br_x86emu ${GEN}/lib/BRender-v1.3.2/x86emu/x86emu.c)
+set(x86emu_inc ${GEN}/lib/BRender-v1.3.2/x86emu/include)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_x87.h ${x86emu_inc}/dr_x87.h COPYONLY)
+endif()
+
+set(br_common_inc
+    ${BR}/core/include ${BR}/core/inc
+    ${BR}/core/host/include ${BR}/core/fw/include ${BR}/core/fmt/include
+    ${BR}/core/math/include ${BR}/core/pixelmap/include ${BR}/core/v1db/include
+    ${BR}/core/host/ddi ${BR}/core/fw/ddi ${BR}/drivers/softrend/ddi
+    ${BR}/core/fmt/ddi ${BR}/core/math/ddi ${BR}/core/pixelmap/ddi ${BR}/core/v1db/ddi)
+set(br_defs BASED_FLOAT=1 BASED_FIXED=0 PARANOID=1 BR_ENDIAN_LITTLE=1 BR_ENDIAN_BIG=0)
+
+# --- dethrace ------------------------------------------------------------
+
+dr_glob(dr_common ${D}/src/DETHRACE/common)
+# allsys.c: the action replay buffer is 15 MB less the screen, sized for a
+# 1997 PC with 16 MB that swapped. In a race the game uses about 22 MB
+# besides (measured natively with heaptrack); the badge has about 28 MB of
+# PSRAM free. DR_REPLAY_BYTES (6 MB) gives replays of about 40% the length.
+dr_patched_copy(src/DETHRACE/pc-all/allsys.c
+    "lba = 15000000" "lba = DR_REPLAY_BYTES")
+set(dr_pcall ${GEN}/src/DETHRACE/pc-all/allsys.c ${D}/src/DETHRACE/pc-all/allnet.c)
+set(dr_main ${D}/src/DETHRACE/main.c)
+dr_glob(dr_s3 ${D}/src/S3)
+set(dr_smackw32 ${D}/src/smackw32/smackw32.c)
+dr_glob(dr_smacker ${D}/lib/libsmacker)
+set(dr_inih ${D}/lib/inih/ini.c)
+# The harness without its SDL platforms, OS layers and audio backends: the
+# port has those (port/dr_platform.c, port/dr_os.c, port/dr_audio.c).
+set(dr_harness ${D}/src/harness/harness.c ${D}/src/harness/harness_trace.c)
+
+# version.h comes from version.h.in at upstream's configure step.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    execute_process(COMMAND git -C ${D} describe --tags --always
+        OUTPUT_VARIABLE dr_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(dr_version STREQUAL "")
+        set(dr_version "unknown")
+    endif()
+    file(WRITE ${GEN}/harness/version.h.new
+        "#ifndef HARNESS_VERSION_H\n#define HARNESS_VERSION_H\n#define DETHRACE_VERSION \"${dr_version} tanmatsu\"\n#endif\n")
+    configure_file(${GEN}/harness/version.h.new ${GEN}/harness/version.h COPYONLY)
+endif()
+
+set(dr_game_inc
+    ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd
+    ${D}/src/smackw32/include ${D}/src/harness/include ${D}/src/S3/include)
+set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include ${D}/lib/inih)
+
+# --- the port ------------------------------------------------------------
+
+set(port_srcs
+    ${P}/dr_tanmatsu.c
+    ${P}/dr_platform.c
+    ${P}/dr_input.c
+    ${P}/dr_os.c
+    ${P}/dr_audio.c
+    ${P}/dr_cd.c
+    ${P}/dr_files.c
+    ${P}/dr_sdcache.c
+    ${P}/stb_vorbis_impl.c
+)
+
+set(engine_srcs
+    ${br_fmt} ${br_fw} ${br_host} ${br_math} ${br_nulldev} ${br_pixelmap} ${br_std} ${br_v1db}
+    ${br_softrend} ${br_pentprim} ${br_vfb} ${br_x86emu}
+    ${dr_common} ${dr_pcall} ${dr_main} ${dr_s3} ${dr_smackw32} ${dr_smacker} ${dr_inih} ${dr_harness})
+
+idf_component_register(
+    SRCS ${engine_srcs} ${port_srcs}
+    INCLUDE_DIRS port
+    PRIV_REQUIRES
+        esp_timer esp_app_format esp_driver_ppa esp_lcd fatfs sdmmc lwip
+        badge-bsp pax-gfx tpk_display tpk_audio tpk_sdlog tpk_crashlog tpk_badge_hid tpk_profiler
+    LDFRAGMENTS linker.lf
+)
+
+if(CMAKE_BUILD_EARLY_EXPANSION)
+    return()
+endif()
+
+# Old C code: as upstream builds it, plus the riscv32 traps of the
+# port-game skill (scaffold.md, "Toolchain traps"): signed char as on x86,
+# GNU C17, tentative definitions, no strict aliasing.
+set(engine_opts -w -std=gnu17 -fcommon -fsigned-char -fno-strict-aliasing -fwrapv
+    -fno-aggressive-loop-optimizations -fpermissive -O2)
+
+# The include folders and defines of each upstream target, per file, so that
+# no upstream header name (device.h, driver.h, ...) can shadow another.
+function(dr_target files incs defs)
+    set(opts ${engine_opts})
+    foreach(i ${incs})
+        list(APPEND opts "-I${i}")
+    endforeach()
+    foreach(d ${defs})
+        list(APPEND opts "-D${d}")
+    endforeach()
+    set_source_files_properties(${files} PROPERTIES COMPILE_OPTIONS "${opts}")
+endfunction()
+
+dr_target("${br_fmt}"      "${BR}/core/fmt;${br_common_inc}"      "${br_defs}")
+dr_target("${br_fw}"       "${BR}/core/fw;${br_common_inc}"       "${br_defs};__BR_V1DB__=0")
+dr_target("${br_host}"     "${BR}/core/host;${br_common_inc}"     "${br_defs}")
+dr_target("${br_math}"     "${br_common_inc}"                     "${br_defs};__BR_V1DB__=0")
+dr_target("${br_nulldev}"  "${br_common_inc}"                     "${br_defs};__BR_V1DB__=0")
+dr_target("${br_pixelmap}" "${br_common_inc}"                     "${br_defs};__BR_V1DB__=0")
+dr_target("${br_std}"      "${br_common_inc}"                     "${br_defs};__BR_V1DB__=0")
+dr_target("${br_v1db}"     "${BR}/core/v1db;${br_common_inc}"     "${br_defs}")
+dr_target("${br_softrend}" "${BR}/drivers/softrend/ddi;${br_common_inc};${x86emu_inc}" "${br_defs}")
+dr_target("${br_pentprim}" "${BR}/drivers/pentprim;${br_common_inc};${x86emu_inc}"       "${br_defs};DEFINE_BR_ENTRY_POINT;PARTS=0xffff")
+dr_target("${br_vfb}"      "${br_common_inc}"                     "${br_defs}")
+dr_target("${br_x86emu}"   "${GEN}/lib/BRender-v1.3.2/x86emu"     "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
+dr_target("${dr_smacker}"  "${D}/lib/libsmacker"                  "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
+dr_target("${dr_inih}"     "${D}/lib/inih"                        "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
+dr_target("${dr_harness}"  "${dr_harness_inc};${br_common_inc}"   "${br_defs};DETHRACE_FIX_BUGS;DETHRACE_PLATFORM_SDL2")
+dr_target("${dr_s3}"       "${D}/src/S3/include;${br_common_inc};${D}/src/harness/include" "${br_defs};DETHRACE_FIX_BUGS")
+dr_target("${dr_smackw32}" "${D}/src/smackw32/include;${D};${D}/src/harness/include;${br_common_inc};${D}/lib/libsmacker" "${br_defs}")
+dr_target("${dr_common};${dr_pcall}" "${D}/src/DETHRACE/pc-all;${dr_game_inc};${br_common_inc}" "${br_defs};DETHRACE_FIX_BUGS;DETHRACE_3DFX_PATCH;INSIDE_DETHRACE;DR_REPLAY_BYTES=6000000")
+# The game's main() becomes dethrace_main(): the port's game task calls it.
+dr_target("${dr_main}" "${dr_game_inc};${br_common_inc}" "${br_defs};DETHRACE_FIX_BUGS;DETHRACE_3DFX_PATCH;INSIDE_DETHRACE;main=dethrace_main")
+
+# Port files that include engine headers are built against them, with the
+# port's own warnings.
+set(port_inc ${D}/lib/stb/include ${D}/src/harness/include ${D}/src/S3/include ${br_common_inc} ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd)
+foreach(f ${port_srcs})
+    set(opts -std=gnu17 -O2)
+    foreach(i ${port_inc})
+        list(APPEND opts "-I${i}")
+    endforeach()
+    foreach(d ${br_defs})
+        list(APPEND opts "-D${d}")
+    endforeach()
+    set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${opts}")
+endforeach()
+# stb_vorbis is someone else's file: no warnings.
+set_property(SOURCE ${P}/stb_vorbis_impl.c APPEND PROPERTY COMPILE_OPTIONS -w)
+if(DETHRACE_RELEASE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DETHRACE_RELEASE=1)
+endif()
+
+# The badge has no working directory, and exit() must go back to the
+# launcher: port/dr_files.c and port/dr_tanmatsu.c. LoadKeyMapping: the
+# driving keys on the arrows (port/dr_input.c). fread: the profiler's file
+# marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
+foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread
+        sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
+endforeach()
