@@ -59,8 +59,12 @@ build 2) showed:
 
 ## The steps
 
-"Badge" is the frame rate measured on the badge. Builds 9 to 14 are not
-yet measured on the badge. Builds 12 and 13 were not about speed.
+"Badge" is the frame rate of a race measured on the badge. Not every
+build was measured on its own: builds 9 to 20 were measured together as
+build 21. Builds 12, 13 and 27 were not about speed; builds 29 and 30 only
+added measurements (the share of each task, and where the game core
+waits). The frame rate depends a lot on the view: the cockpit view and a
+crowded scene draw more triangles.
 
 | Build | Change | How it was proved unchanged | Effect |
 |---|---|---|---|
@@ -80,15 +84,15 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 18 | Trapezium code around the perspective mappers with local registers | 162 k triangles: old code on one side of the pipeline check, new on the other | app 3.7 KB smaller |
 | 19 | Mixer voice loop with its state in locals | 2 M random voices against the old code | 13-17 to 5-6 memory accesses a sample |
 | 20 | Start of the power-of-two triangle functions without the x87 stack | 1.18 M triangles, both ways each time | 446 instructions fewer a triangle |
-| 21 | The same for textures of any width and for untextured triangles | 327 k triangles, both ways each time | about 450 instructions fewer a triangle |
+| 21 | The same for textures of any width and for untextured triangles | 327 k triangles, both ways each time | about 450 instructions fewer a triangle; badge (builds 9 to 21): 12 to 17 fps |
 | 22 | Music decoded ahead, below the drawing's priority | badge only | 12% of the drawing core free while ahead |
 | 23 | One wait per scene instead of one per track column | page-protected buffers on the PC: every direct access found | about 50 waits a frame fewer |
-| 24 | Input task waits at least one tick with a pad connected | badge: black screen gone | (a fix) |
+| 24 | Input task waits at least one tick with a pad connected | badge: black screen gone | (a fix); badge: 12.5 to 19 fps |
 | 25 | The fog pass on the second core, in order with the triangles | page-protected buffers on the PC, fog in the picture | the game core no longer waits for the opaque triangles mid-scene |
 | 26 | Smoke waits for the second core only when a circle is on the screen | page-protected buffers on the PC: 0 direct accesses | a wait in 835 of 2932 frames instead of every frame |
 | 28 | The game task sleeps while it waits; audio mixing on core 0 | badge: music smooth, 0 underruns | (no change in frame rate: measured why in 29 to 30) |
 | 31 | No wait in DoHorizon(): it adds the sky model, it draws nothing | page-protected buffers on the PC: 0 direct accesses | 13 to 15 ms of wait moved to the scene end (the second core is the limit there) |
-| 32 | The game core draws queued triangles while it waits, when their screen box overlaps no earlier triangle not yet drawn | each batch drawn in order and out of order on the PC, compared: 43750 batches, 0 differ; changed pixels all inside the box | core 0 draws 2 to 10% of the triangles; waits 12 to 22 ms a frame instead of 12 to 29 |
+| 32 | The game core draws queued triangles while it waits, when their screen box overlaps no earlier triangle not yet drawn | each batch drawn in order and out of order on the PC, compared: 43750 batches, 0 differ; changed pixels all inside the box | core 0 draws 2 to 10% of the triangles; waits 12 to 22 ms a frame instead of 12 to 29; badge: 10 to 20 fps, most of the time 15 to 18 (version 0.1.0) |
 
 ## The techniques
 
@@ -187,10 +191,38 @@ same code. The build makes a second copy of the drawing objects:
   The copy then draws what the original would have drawn.
 - Jobs go through a 64-entry ring, in order. Everything outside the
   scene render functions waits until the ring is empty.
+- A whole scene, from `BrZbSceneRenderBegin()` to
+  `BrZbSceneRenderEnd()`, is one render call (build 23). Before that, the
+  game core waited after each track column: about 50 times a frame.
+- The game's own drawing inside a scene waits first (`DR_PIPE_SYNC`,
+  `port/dr_pipe_sync.h`): sparks, smoke. The fog pass instead goes into
+  the ring as a call job, in order with the triangles (build 25).
+  `tools/pipe_trap.py` finds the places that need one: on the PC it
+  protects the buffers with `mprotect()` while jobs are queued, and a
+  `SIGSEGV` handler records who touched them. A wait that is not needed
+  costs as much as a missing one is wrong: the sky's wait (build 23 to
+  30) waited for the whole scene, 13 to 15 ms a frame, and the sky draws
+  nothing itself.
+- The game core sleeps while it waits (build 28), so other tasks get the
+  core. A busy wait at priority 5 kept the music decoder off it.
+- While it waits, the game core also draws (build 32). Each job has the
+  screen box of its triangle, with 2 pixels of margin. The game core
+  takes a queued triangle whose box overlaps no earlier job that is not
+  drawn yet, and draws it with the original functions and its own
+  globals. Core 1 skips the jobs that the game core took. A later job
+  that overlaps the one the game core draws waits for it. A claim flag
+  per job decides who draws it; the flags are in internal RAM, not with
+  the jobs in PSRAM.
 
 Check: `DR_PIPE_CHECK` runs without a second thread. It draws every few
 triangles both ways, into copies of the colour and depth buffers, and
-compares them.
+compares them. `DR_HELP_CHECK` checks the game core's help: at each wait,
+the queued jobs are drawn in order and again with help at random, and the
+buffers must be the same. It also checks that every 37th triangle changes
+no pixel outside its box. Z-buffered triangles mostly give the same
+picture in any order, so the box check is the strong one: with boxes 2
+pixels too small it failed 24225 times, while the order check failed
+only 128 times.
 
 The same check also compares two versions of the code. Build the
 `c1_` copy from the old source and the game core's objects from the new
@@ -238,7 +270,9 @@ pentprim sources build with `-ffp-contract=off`. The cost was 0.7%.
 | Tool | What it does |
 |---|---|
 | tpk_profiler (tanmatsu-port-kit) | Samples the game task on the badge; the share of each function |
-| `DR_ZPT_CHECK`, `DR_PIPE_CHECK` | PC check builds: old and new code on the same input, compared |
+| `DR_ZPT_CHECK`, `DR_PIPE_CHECK`, `DR_HELP_CHECK` | PC check builds: old and new code, or two orders of drawing, on the same input, compared |
+| `tools/pipe_trap.py` | Patches the PC copy of `port/dr_pipe.c`: the buffers are protected while jobs are queued, and each access by the game is recorded with its callers |
+| Heartbeat lines (debug build, every 4 s) | `pipe:` triangles per core and waits; `waits:` where the game core waits (queue full, game's own drawing, end of a render call); `tasks:` each task's share of a core |
 | `tools/rv32sim.py` | A small RV32IMFC interpreter in Python. It loads the badge's ELF, calls one function, and counts instructions, loads and stores. ROM soft-float runs in Python with the same IEEE results. |
 | `tools/setup_bench.py` | Runs recorded triangle set-ups through two ELFs in the simulator and writes the globals after each call, for a byte comparison |
 | `tools/gen_zpt_native.py`, `tools/gen_setup_native.py` | Generate the native functions from upstream. They run by hand; their output in `port/` is committed. |
@@ -271,18 +305,24 @@ predict a frame rate.
 
 ## What is left
 
-- Builds 22 and 23 still need a frame-rate measurement on the badge. The
-  heartbeat's `pipe:` line shows which core waits for the other. That
-  decides what comes next.
-- If the game core limits the frame rate: the 8-bit to RGB565 conversion
-  of each picture (1.9 ms a frame at 320x200, about five times that at
-  640x480) could run on the second core, which is idle at that moment.
-  It needs a copy of the 8-bit picture, because the game draws the next
-  frame into the same buffer. `MungePedestrians` (1.9%) is not double
-  arithmetic (GCC already uses float there). It is probably cache misses
-  over the pedestrian array.
-- If the second core limits the frame rate: the per-triangle functions
-  (`TriangleRender_*`, about 2.5%) still use global registers.
+Measured on version 0.1.0 (build 32): in a race the game core works 45 to
+60 ms a frame and waits 12 to 22 ms for core 1. Core 1 draws about half
+the time and is idle the rest. The two cores take turns more than they
+work together: core 1 is the limit inside a scene, and it is idle while
+the game core runs the game logic and draws the dashboard.
+
+- Let the next frame's game logic run while core 1 finishes the scene.
+  The dashboard and the other 2D drawing after the scene touch the buffer,
+  so `RenderAFrame()` would need to be split, or that drawing queued too.
+  The page-protection trap and the order check would not catch every
+  mistake here: the game logic changes state that queued jobs read.
+- Faster drawing on core 1. Its profile: the perspective mapper's scan
+  lines are about half of its drawing time (`port/dr_zpt_native.h`, no
+  division per pixel already), the trapezium code 4%, the fog pass 1%.
+- The 8-bit to RGB565 conversion of each picture (about 2.3 ms a frame at
+  320x200) could go to the PPA, as Red Alert does with
+  `ppa_blend_set_l8_clut`. That frees game core time, not frame rate,
+  while core 1 is the limit.
 - `BrMatrix34Inverse` uses software double (1% of a race). It feeds the
   physics, so a change in its precision would change the game. A faster
   version must give the same bits.
