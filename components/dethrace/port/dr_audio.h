@@ -15,6 +15,9 @@ int dr_audio_init(void);
 // Stops the sound: before a message screen and before the launcher.
 void dr_audio_shutdown(void);
 
+// Microseconds the audio task spent mixing, and decoding the CD music.
+extern unsigned long long dr_audio_mix_us, dr_audio_music_us;
+
 #ifdef __cplusplus
 }
 #endif

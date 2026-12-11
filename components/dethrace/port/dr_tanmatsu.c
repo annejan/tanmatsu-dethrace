@@ -152,6 +152,12 @@ static void heartbeat_task(void* arg) {
                      (dr_pipe_wait_us - last_wait) / 1000.0f / frames.frames,
                      (dr_pipe_busy_us - last_busy) / 1000.0f / frames.frames);
         }
+        // The audio task, on core 1 at a higher priority than the drawing.
+        static unsigned long long last_mix, last_music;
+        ESP_LOGI(TAG, "audio: mixing %.1f ms, music %.1f ms a second", (dr_audio_mix_us - last_mix) / 1000.0f / secs,
+                 (dr_audio_music_us - last_music) / 1000.0f / secs);
+        last_mix     = dr_audio_mix_us;
+        last_music   = dr_audio_music_us;
         last_piped   = dr_pipe_piped;
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;

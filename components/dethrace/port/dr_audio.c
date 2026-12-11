@@ -88,25 +88,35 @@ static inline int16_t clamp16(int32_t v) {
     return (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
 }
 
+// The voice's state in locals: out[] is int32_t, so with the fields read
+// through v the compiler loaded them again after every store.
 static void mix_voice(voice_t* v, int32_t* out, int frames) {
-    const uint8_t* d = v->data;
+    const uint8_t* const d      = v->data;
+    const uint32_t       nframe = v->frames;
+    const uint32_t       step   = v->step;
+    const int            gl = v->gain_l, gr = v->gain_r;
+    const bool           loop   = v->loop;
+    uint32_t             index  = v->index;
+    uint32_t             frac   = v->frac;
     for (int n = 0; n < frames; n++) {
-        if (v->index >= v->frames) {
-            if (!v->loop) {
+        if (index >= nframe) {
+            if (!loop) {
                 v->active = false;
-                return;
+                break;
             }
-            v->index %= v->frames;
+            index %= nframe;
         }
-        const int a = (int)d[v->index] - 128;
-        const int b = v->index + 1 < v->frames ? (int)d[v->index + 1] - 128 : (v->loop ? (int)d[0] - 128 : a);
-        const int s = (a << 8) + (((b - a) * (int)v->frac) >> 8);  // 16-bit
-        out[2 * n] += (s * v->gain_l) >> 8;
-        out[2 * n + 1] += (s * v->gain_r) >> 8;
-        v->frac += v->step;
-        v->index += v->frac >> 16;
-        v->frac &= 0xffff;
+        const int a = (int)d[index] - 128;
+        const int b = index + 1 < nframe ? (int)d[index + 1] - 128 : (loop ? (int)d[0] - 128 : a);
+        const int s = (a << 8) + (((b - a) * (int)frac) >> 8);  // 16-bit
+        out[2 * n] += (s * gl) >> 8;
+        out[2 * n + 1] += (s * gr) >> 8;
+        frac += step;
+        index += frac >> 16;
+        frac &= 0xffff;
     }
+    v->index = index;
+    v->frac  = frac;
 }
 
 static void mix_stream(int32_t* out, int frames) {
@@ -127,7 +137,13 @@ static void mix_stream(int32_t* out, int frames) {
     atomic_store(&stream_read, r);
 }
 
+// Time spent in fill(), for the heartbeat: the voices and the output, and
+// the CD music (its Vorbis decoding).
+unsigned long long dr_audio_mix_us, dr_audio_music_us;
+
 static void fill(int16_t* samples, int frames) {
+    const int64_t t0       = esp_timer_get_time();
+    int64_t       music_us = 0;
     while (frames > 0) {
         const int n = frames > CONFIG_TPK_AUDIO_BLOCK_FRAMES ? CONFIG_TPK_AUDIO_BLOCK_FRAMES : frames;
         memset(mix, 0, sizeof(int32_t) * 2 * n);
@@ -138,7 +154,9 @@ static void fill(int16_t* samples, int frames) {
             }
         }
         xSemaphoreGive(lock);
+        const int64_t m0 = esp_timer_get_time();
         dr_cd_mix(mix, n);
+        music_us += esp_timer_get_time() - m0;
         mix_stream(mix, n);
         for (int i = 0; i < 2 * n; i++) {
             samples[i] = clamp16(mix[i]);
@@ -146,6 +164,8 @@ static void fill(int16_t* samples, int frames) {
         samples += 2 * n;
         frames -= n;
     }
+    dr_audio_music_us += (unsigned long long)music_us;
+    dr_audio_mix_us += (unsigned long long)(esp_timer_get_time() - t0 - music_us);
 }
 
 int dr_audio_init(void) {

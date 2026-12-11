@@ -107,7 +107,7 @@ them first.
   port/display.c:425-446; 6 ms vs 16 ms CPU there, d6f119b). Here: 1.9 ms
   a frame at 320x200, about 9 ms at 640x480. Blend must finish before
   Swap returns (game redraws the same 8-bit buffer). Badge-only check.
-- First measure builds 9 to 18 on the badge: the heartbeat "pipe:" line
+- First measure builds 9 to 19 on the badge: the heartbeat "pipe:" line
   says which core limits.
 
 ## Builds
@@ -211,6 +211,18 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    old fti8pizp.c, core 0 from the new one, DR_PIPE_CHECK compares them:
    162 k triangles, 0 differ; a deliberate off-by-one in the new ZPTI
    trapezium gave 1111 differ (the check works).
+19. (not yet on the badge) Audio. Found: tpk-audio runs on core 1 at
+   priority 10, above the drawing worker (2): mixing and the CD music's
+   Vorbis decoding come out of the drawing core. Measured in rv32sim
+   (tools/vorbis_bench.c, Track03.ogg): 13.7 M instructions a second of
+   music, about 5% of a core, decoder arena in PSRAM. Mixer: voice state
+   in locals (out[] stores made GCC reload the voice's fields every
+   sample): voice loop 37-47 -> 27-35 instructions, 13-17 -> 5-6 memory
+   accesses a sample; 2 M random voices identical to the old code on the
+   PC. Heartbeat gets an "audio: mixing X ms, music Y ms a second" line.
+   Next, decided by that line and the pipe line: decode the music ahead in
+   a low-priority task without core affinity (into a ring, the audio task
+   decoding itself when the ring runs low), so it fills idle time.
 
 ## Lessons for the skill
 
