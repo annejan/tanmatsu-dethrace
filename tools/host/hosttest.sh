@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Drives a PC test build (tools/host/build.sh) into a race on a virtual X
+# display, takes three screenshots and keeps the log: tools/host/README.md.
+#
+#   tools/host/hosttest.sh <binary> <tag> [display number, default 81]
+#
+# Writes, under $HOST_OUT (default /tmp/dethrace-host):
+#   ht_<tag>.log                  the game's output (check reports at exit)
+#   shots/ht_<tag>_grid.png       the starting grid
+#   shots/ht_<tag>_race1.png      4 s later, accelerating
+#   shots/ht_<tag>_race2.png      8 s later
+#   run_<tag>/                    the game's settings, X and ALSA setup
+#   carma/                        a copy of the game's DATA (made once)
+# Starts Xvfb on :<display> if no X server runs there, and stops it at the
+# end (HOST_KEEP_XVFB=1 keeps it). Run tests in parallel on different
+# displays. Takes about 75 s.
+#
+# Environment:
+#   CARMA=<folder with DATA and MUSIC>  the game data; default the Steam
+#       Carmageddon Max Pack. Never written: the game runs on a copy of
+#       DATA in $HOST_OUT/carma (delete it after a change of CARMA).
+#   HOST_HIRES=0                     320x200 (the badge's default) instead
+#       of 640x480.
+
+set -uo pipefail
+
+if [ $# -lt 2 ]; then
+    awk 'NR >= 5 && /^#/ { print; next } NR >= 5 { exit }' "$0"
+    exit 2
+fi
+BIN=$(readlink -f "$1")
+TAG=$2
+N=${3:-81}
+OUT=${HOST_OUT:-/tmp/dethrace-host}
+CARMA=${CARMA:-$HOME/.local/share/Steam/steamapps/common/Carmageddon1/CARMA}
+[ -x "$BIN" ] || { echo "hosttest.sh: $BIN is not a program" >&2; exit 2; }
+[ -f "$CARMA/DATA/GENERAL.TXT" ] || { echo "hosttest.sh: no game data in $CARMA (set CARMA)" >&2; exit 2; }
+CARMA=$(cd "$CARMA" && pwd)
+for t in Xvfb xdotool import flock; do
+    command -v $t > /dev/null || { echo "hosttest.sh: $t is missing" >&2; exit 2; }
+done
+mkdir -p "$OUT/shots"
+OUT=$(cd "$OUT" && pwd)
+RUN=$OUT/run_$TAG
+LOG=$OUT/ht_$TAG.log
+SHOT=$OUT/shots/ht_$TAG
+
+# The game folder: $HOST_OUT/carma, a copy of DATA (193 MB, made once and
+# shared by the runs) and a link to MUSIC. The game writes into DATA:
+# OPTIONS.TXT, the track's editor files (ACTORS/<track>X.ACT and
+# MODELS/<track>X.DAT, at every race start), saved games, replays. Links
+# into $CARMA would let it write there, and links to single files do not
+# work: the game lists folders and takes only regular files (upstream's
+# OS_GetFirstFileInDirectory()).
+GAME=$OUT/carma
+exec 9> "$OUT/carma.lock"
+flock 9
+if [ ! -f "$GAME/.complete" ]; then
+    rm -rf "$GAME"
+    mkdir -p "$GAME"
+    cp -r "$CARMA/DATA" "$GAME/DATA"
+    [ -d "$CARMA/MUSIC" ] && ln -s "$CARMA/MUSIC" "$GAME/MUSIC"
+    echo "$CARMA" > "$GAME/.complete"
+fi
+exec 9>&-
+rm -rf "$RUN"
+mkdir -p "$RUN/xdg/dethrace" "$RUN/runtime"
+cat > "$RUN/xdg/dethrace/dethrace.ini" <<EOF
+[General]
+CdCheck = 0
+GoreCheck = 0
+FPSLimit = 60
+Windowed = 1
+Emulate3DFX = 0
+Cutscenes = 0
+Hires = ${HOST_HIRES:-1}
+DefaultGame = c1
+PhysicsPerFrame = 1
+[Games]
+c1 = $GAME
+[Sound]
+Enabled = 1
+EOF
+# Sound on, but into ALSA's null device, and no PulseAudio or PipeWire.
+cat > "$RUN/asound_null.conf" <<'EOF'
+pcm.!default { type null }
+EOF
+
+# The X display.
+export DISPLAY=:$N
+XPID=
+if [ ! -S /tmp/.X11-unix/X$N ]; then
+    Xvfb :$N -screen 0 1280x1024x24 -nolisten tcp > "$RUN/xvfb.log" 2>&1 &
+    XPID=$!
+    for _ in $(seq 50); do
+        [ -S /tmp/.X11-unix/X$N ] && break
+        sleep 0.1
+    done
+    [ -S /tmp/.X11-unix/X$N ] || { echo "hosttest.sh: Xvfb :$N did not start: $RUN/xvfb.log" >&2; exit 1; }
+fi
+GPID=
+cleanup() {
+    [ -n "$GPID" ] && kill -9 "$GPID" 2> /dev/null
+    [ -n "$XPID" ] && [ -z "${HOST_KEEP_XVFB:-}" ] && kill "$XPID" 2> /dev/null
+}
+trap cleanup EXIT
+
+# The game.
+(cd "$RUN" && exec env SDL_VIDEODRIVER=x11 ALSA_CONFIG_PATH="$RUN/asound_null.conf" \
+    XDG_RUNTIME_DIR="$RUN/runtime" XDG_DATA_HOME="$RUN/xdg" "$BIN") > "$LOG" 2>&1 &
+GPID=$!
+
+# A key press, then a wait (s).
+k() {
+    xdotool keydown "$1"
+    sleep 0.15
+    xdotool keyup "$1"
+    sleep "${2:-1.5}"
+}
+sleep 8
+xdotool mousemove 1000 10
+k Return 4   # New Game
+k Return 2   # driver
+k Return 4   # name
+k Return 6   # skill
+k Return 15  # start race
+k Return 20  # grid: the race
+# Accelerate: keypad 8 in the default key map (DATA/KEYMAP_0.TXT; the
+# arrows only move the camera and the menus). KP_Up is that key.
+xdotool keydown KP_Up
+import -window root "${SHOT}_grid.png"
+sleep 4
+import -window root "${SHOT}_race1.png"
+sleep 4
+xdotool keyup KP_Up
+import -window root "${SHOT}_race2.png"
+
+# Stop: the check reports come from atexit() and destructors.
+if kill -0 "$GPID" 2> /dev/null; then
+    kill "$GPID"
+    for _ in $(seq 100); do
+        kill -0 "$GPID" 2> /dev/null || break
+        sleep 0.1
+    done
+else
+    echo "hosttest.sh: the game had stopped before the end of the test" >&2
+fi
+wait "$GPID" 2> /dev/null
+GPID=
+
+echo "log: $LOG"
+echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
+grep -E '^(pipe check|help check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20

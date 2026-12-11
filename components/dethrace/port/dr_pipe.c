@@ -661,6 +661,10 @@ static int start_worker(void) {
     return jobs != NULL && pthread_create(&thread, NULL, worker, NULL) == 0;
 }
 #else
+static int64_t now_us(void) {
+    return 0;
+}
+
 static int start_worker(void) {
     jobs = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
     return jobs != NULL;
