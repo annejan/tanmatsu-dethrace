@@ -364,6 +364,9 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    too; "might have felt a tiny bit faster . . release material". Core 0
    drew 2-10% of the triangles (600-4200 per 4 s); it waited 12-22 ms a
    frame (build 31: 12-29); race 10-20 fps.
+   Version 0.1.0 = build 32 (tag v0.1.0, 04538eb). Release build and the
+   CI binary played on the badge ("perfect race", "played great").
+   App repository: Nicolai-Electronics/app-repository#291, checks green.
 
 ## Lessons for the skill
 

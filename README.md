@@ -88,8 +88,11 @@ A USB game controller (buttons named by their place, as on an Xbox pad):
 
 ## Install
 
-From the app repository with the Tanmatsu launcher, when it is there. Or
-build it yourself:
+From the app repository with the Tanmatsu launcher, once
+[the pull request](https://github.com/Nicolai-Electronics/app-repository/pull/291)
+is merged. Or take `dethrace-tanmatsu.bin` from the
+[v0.1.0 release](https://github.com/annejan/tanmatsu-dethrace/releases/tag/v0.1.0),
+or build it yourself:
 
 ```
 git clone --recursive https://github.com/annejan/tanmatsu-dethrace
