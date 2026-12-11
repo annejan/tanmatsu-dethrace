@@ -287,6 +287,12 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    the worker it would wait for itself). Heartbeat "pipe:" line counts the
    other jobs. PC, tools/pipe_trap.py: 2736 fog passes queued, 0 accesses
    by the game task while triangles were queued; fog right in the picture.
+26. (not yet on the badge) SmokeCircle() waits past its early returns, and
+   DrawTheGlow() no longer waits itself (it draws only through
+   SmokeCircle): RenderSmoke waited every frame, now only when a circle is
+   drawn (PC: 835 of 2932 frames). tools/pipe_trap.py also counts the
+   waits by caller: per frame RenderShadows 1.8 (a scene per car shadow),
+   the scene's end 1, sparks 0.25, smoke 0.3.
 
 ## Lessons for the skill
 

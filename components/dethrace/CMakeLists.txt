@@ -264,15 +264,14 @@ dr_patched_copy(src/DETHRACE/common/depth.c
     "void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {"
     "#include \"dr_depth.h\"\nvoid DoDepthByShadeTable_upstream(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {")
 # The game's own drawing inside a scene waits for the second core:
-# port/dr_pipe_sync.h.
+# port/dr_pipe_sync.h. SmokeCircle() (also behind DrawTheGlow()) waits only
+# past its early returns: a smoke circle off the screen costs no wait.
 dr_patched_copy(src/DETHRACE/common/spark.c
     "#include \"spark.h\"" "#include \"spark.h\"\n#include \"dr_pipe_sync.h\""
     "int DrawLine3D(br_vector3* start, br_vector3* end, br_pixelmap* pScreen, br_pixelmap* pDepth_buffer, br_pixelmap* shade_table) {"
     "int DrawLine3D(br_vector3* start, br_vector3* end, br_pixelmap* pScreen, br_pixelmap* pDepth_buffer, br_pixelmap* shade_table) {\n    DR_PIPE_SYNC"
-    "void SmokeCircle(br_vector3* o, br_scalar r, br_scalar extra_z, br_scalar strength, br_scalar pAspect, br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table) {"
-    "void SmokeCircle(br_vector3* o, br_scalar r, br_scalar extra_z, br_scalar strength, br_scalar pAspect, br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table) {\n    DR_PIPE_SYNC"
-    "void DrawTheGlow(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_actor* pCamera) {"
-    "void DrawTheGlow(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_actor* pCamera) {\n    DR_PIPE_SYNC")
+    "    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)"
+    "    DR_PIPE_SYNC\n    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)")
 list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/spark.c)
 list(APPEND dr_common ${GEN}/src/DETHRACE/common/spark.c)
 list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/depth.c)

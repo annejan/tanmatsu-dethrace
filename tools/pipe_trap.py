@@ -35,6 +35,18 @@ static int nregions, trapped;
 static struct { uintptr_t rip; uintptr_t caller[4]; unsigned long n, exact; } sites[256];
 static int nsites;
 static unsigned long trap_faults;
+static struct { uintptr_t caller[5]; unsigned long n; } flush_sites[256];
+static int nflush_sites;
+static void count_flush(void) {
+    void* bt[8];
+    const int nb = backtrace(bt, 8);
+    uintptr_t c[5] = {0};
+    for (int j = 0; j < 5; j++) c[j] = j + 2 < nb ? (uintptr_t)bt[j + 2] : 0;
+    int k;
+    for (k = 0; k < nflush_sites && memcmp(flush_sites[k].caller, c, sizeof c); k++) {}
+    if (k == nflush_sites && nflush_sites < 256) { nflush_sites++; memcpy(flush_sites[k].caller, c, sizeof c); }
+    if (k < 256) flush_sites[k].n++;
+}
 static void unprotect_all(void) {
     if (!trapped) return;
     for (int i = 0; i < nregions; i++) mprotect((void*)regions[i].lo, regions[i].hi - regions[i].lo, PROT_READ | PROT_WRITE);
@@ -80,6 +92,9 @@ static void trap_handler(int sig, siginfo_t* si, void* ctx) {
 }
 static void trap_report(void) {
     fprintf(stderr, "trap: %lu faults, %lu calls queued, trap_report at %p\n", trap_faults, dr_pipe_calls, (void*)&trap_report);
+    for (int k = 0; k < nflush_sites; k++)
+        fprintf(stderr, "flush site n=%lu callers %p %p %p %p %p\n", flush_sites[k].n, (void*)flush_sites[k].caller[0],
+                (void*)flush_sites[k].caller[1], (void*)flush_sites[k].caller[2], (void*)flush_sites[k].caller[3], (void*)flush_sites[k].caller[4]);
     for (int k = 0; k < nsites; k++)
         fprintf(stderr, "trap site %p n=%lu exact=%lu callers %p %p %p %p\n", (void*)sites[k].rip, sites[k].n, sites[k].exact,
                 (void*)sites[k].caller[0], (void*)sites[k].caller[1], (void*)sites[k].caller[2], (void*)sites[k].caller[3]);
@@ -113,6 +128,7 @@ rep('''        draw_job(&jobs[t % DR_PIPE_JOBS]);
 rep('''    if (atomic_load_explicit(&tail, memory_order_acquire) != h) {
         dr_pipe_flushes++;''', '''    unprotect_all();
     if (atomic_load_explicit(&tail, memory_order_acquire) != h) {
+        count_flush();
         atomic_store(&go, 1);
         wake_worker();
         dr_pipe_flushes++;''')
