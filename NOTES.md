@@ -306,6 +306,15 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
 27. (not yet on the badge) Profile switch: with /sd/dethrace/profile_core1
    on the card the profiler samples the drawing worker on core 1 instead
    of the game task (started with the worker, port/dr_pipe.c).
+   Badge, core 1 profile (60 s, a calm race at 16-18 fps, core 0 waited
+   16-17 ms a frame): the worker is blocked (idle) 44%, ready but not
+   running 23% (preempted on core 1 by audio mixing, the music decoder,
+   the display), drawing 33% (ZPT scanlines most of it).
+28. (not yet on the badge) The game task sleeps while it waits for core 1
+   (a binary semaphore, given by the worker when it reaches the job the
+   game waits for), instead of a busy wait: the music decoder, which can
+   run on either core, now gets core 0 while the game waits. The audio
+   task moves to core 0 (CONFIG_TPK_AUDIO_TASK_CORE=0, priority 10).
 
 ## Lessons for the skill
 

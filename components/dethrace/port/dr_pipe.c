@@ -58,6 +58,7 @@
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #else
 #include <pthread.h>
@@ -275,6 +276,14 @@ static void draw_job(dr_job* job) {
 bool                dr_pipe_profile_worker;  // set by port/dr_tanmatsu.c
 static TaskHandle_t worker_task;
 
+// The game task sleeps while it waits for the second core (a busy wait kept
+// the game core from the tasks below it, such as the music decoder, which
+// then took time on the drawing core instead): it says up to which job it
+// waits, and the worker gives done when it gets there.
+static SemaphoreHandle_t done;
+static atomic_int        game_waits;
+static atomic_uint       game_waits_for;
+
 static void worker(void* arg) {
     (void)arg;
     int64_t woke = esp_timer_get_time();
@@ -291,7 +300,10 @@ static void worker(void* arg) {
             continue;
         }
         draw_job(&jobs[t % DR_PIPE_JOBS]);
-        atomic_store_explicit(&tail, t + 1, memory_order_release);
+        atomic_store(&tail, t + 1);
+        if (atomic_load(&game_waits) && (int)(t + 1 - atomic_load(&game_waits_for)) >= 0) {
+            xSemaphoreGive(done);
+        }
     }
 }
 
@@ -299,8 +311,20 @@ static void wake_worker(void) {
     xTaskNotifyGive(worker_task);
 }
 
-static void wait_a_little(void) {
-    // The second core is drawing; nothing else to do meanwhile.
+// Until the second core has drawn every job before number `until`. The flag
+// and tail are sequentially consistent: either the worker sees the flag
+// after it stores tail, or the check below sees the new tail.
+static void wait_for(unsigned until) {
+    if ((int)(atomic_load(&tail) - until) >= 0) {
+        return;
+    }
+    atomic_store(&game_waits_for, until);
+    atomic_store(&game_waits, 1);
+    while ((int)(atomic_load(&tail) - until) < 0) {
+        xSemaphoreTake(done, 1);  // a tick at most, should a give be missed
+    }
+    atomic_store(&game_waits, 0);
+    xSemaphoreTake(done, 0);  // a late give: not for the next wait
 }
 
 static int64_t now_us(void) {
@@ -309,11 +333,12 @@ static int64_t now_us(void) {
 
 static int start_worker(void) {
     jobs = heap_caps_malloc(sizeof(dr_job) * DR_PIPE_JOBS, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (jobs == NULL) {
+    done = xSemaphoreCreateBinary();
+    if (jobs == NULL || done == NULL) {
         return 0;
     }
-    // Below everything else on the second core (audio 10, display 8, input
-    // 6, the CD loader 3): they come first.
+    // Below everything else on the second core (display 8, input 6, the CD
+    // loader when it falls behind 3): they come first. Audio is on core 0.
     if (xTaskCreatePinnedToCore(worker, "dr-pipe", 8192, NULL, 2, &worker_task, 1) != pdPASS) {
         return 0;
     }
@@ -356,6 +381,12 @@ static void wait_a_little(void) {
     sched_yield();
 }
 
+static void wait_for(unsigned until) {
+    while ((int)(atomic_load_explicit(&tail, memory_order_acquire) - until) < 0) {
+        wait_a_little();
+    }
+}
+
 static int64_t now_us(void) {
     return 0;
 }
@@ -379,9 +410,7 @@ static void flush(void) {
     if (atomic_load_explicit(&tail, memory_order_acquire) != h) {
         dr_pipe_flushes++;
         const int64_t start = now_us();
-        while (atomic_load_explicit(&tail, memory_order_acquire) != h) {
-            wait_a_little();
-        }
+        wait_for(h);
         dr_pipe_wait_us += now_us() - start;
     }
 #endif
@@ -406,9 +435,7 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
     const unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
     if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
         const int64_t start = now_us();
-        while (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
-            wait_a_little();
-        }
+        wait_for(h - DR_PIPE_JOBS + 1);
         dr_pipe_wait_us += now_us() - start;
     }
     dr_job* job = &jobs[h % DR_PIPE_JOBS];
@@ -512,9 +539,7 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
     unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
     if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
         const int64_t start = now_us();
-        while (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
-            wait_a_little();
-        }
+        wait_for(h - DR_PIPE_JOBS + 1);
         dr_pipe_wait_us += now_us() - start;
     }
     dr_job* job = &jobs[h % DR_PIPE_JOBS];

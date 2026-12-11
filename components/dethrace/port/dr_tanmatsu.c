@@ -155,7 +155,7 @@ static void heartbeat_task(void* arg) {
                      (dr_pipe_wait_us - last_wait) / 1000.0f / frames.frames,
                      (dr_pipe_busy_us - last_busy) / 1000.0f / frames.frames);
         }
-        // The audio task, on core 1 at a higher priority than the drawing.
+        // The audio task (core 0, CONFIG_TPK_AUDIO_TASK_CORE).
         // The music's decoding, on the loader task (port/dr_cd.c).
         static unsigned long long last_mix, last_music, last_decode;
         static unsigned long      last_underruns;
