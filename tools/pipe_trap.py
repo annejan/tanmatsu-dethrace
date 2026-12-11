@@ -8,7 +8,8 @@
 # PROT_NONE. The first access faults; the handler records the instruction
 # and its callers, flushes, and returns. At exit: "trap site <pc> n= exact="
 # lines (exact: inside the buffer; the rest share a page with it). Resolve
-# with addr2line -f. Used for build 23 (port/dr_pipe_sync.h).
+# with addr2line -f. Used for build 23 (port/dr_pipe_sync.h). The PC test
+# build runs it with PIPE_SCAN=pipe_trap.py (tools/host/README.md).
 #
 # python3 tools/pipe_trap.py <host copy of dr_pipe.c>
 import sys
@@ -109,20 +110,18 @@ static void trap_install(void) {
 
 ''' + anchor)
 
-# The host worker draws only with go set.
-rep('''            while (t == atomic_load(&head)) {
+# The host worker draws only with go set: it sleeps while go is clear.
+rep('''        if (k == atomic_load(&head)) {
+            pthread_mutex_lock(&lock);
+            atomic_store(&sleeping, 1);
+            while (k == atomic_load(&head)) {
                 pthread_cond_wait(&wake, &lock);
-            }''', '''            while (t == atomic_load(&head) || !atomic_load(&go)) {
+            }''', '''        if (k == atomic_load(&head) || !atomic_load(&go)) {
+            pthread_mutex_lock(&lock);
+            atomic_store(&sleeping, 1);
+            while (k == atomic_load(&head) || !atomic_load(&go)) {
                 pthread_cond_wait(&wake, &lock);
             }''')
-rep('''        draw_job(&jobs[t % DR_PIPE_JOBS]);
-        atomic_store_explicit(&tail, t + 1, memory_order_release);
-    }
-    return NULL;''', '''        if (!atomic_load(&go)) continue;
-        draw_job(&jobs[t % DR_PIPE_JOBS]);
-        atomic_store_explicit(&tail, t + 1, memory_order_release);
-    }
-    return NULL;''')
 
 # flush: unprotect, let the worker run, wait, stop it again.
 rep('''    if (atomic_load_explicit(&tail, memory_order_acquire) != h) {

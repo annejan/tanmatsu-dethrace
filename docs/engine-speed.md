@@ -40,8 +40,9 @@ build 2) showed:
 
 1. **Upstream stays unchanged.** dethrace is a pinned submodule. The port
    changes it from outside only:
-   - `dr_patched_copy()` in `components/dethrace/CMakeLists.txt` copies a
-     source file into the build folder with find-and-replace;
+   - `dr_patched_copy()` copies a source file into the build folder with
+     find-and-replace. The calls are in `components/dethrace/patches.cmake`;
+     the badge build and the PC test build (`tools/host/`) both apply them;
    - `-Wl,--wrap` replaces a function and can call the original;
    - port headers are included from the patched copies.
    A submodule update then needs no merge.
@@ -277,6 +278,7 @@ pentprim sources build with `-ffp-contract=off`. The cost was 0.7%.
 | `tools/setup_bench.py` | Runs recorded triangle set-ups through two ELFs in the simulator and writes the globals after each call, for a byte comparison |
 | `tools/gen_zpt_native.py`, `tools/gen_setup_native.py` | Generate the native functions from upstream. They run by hand; their output in `port/` is committed. |
 | `tools/c1_objcopy.py`, `tools/gen_pipe_list.py` | Make the second core's copy of the drawing objects |
+| `tools/host/` | The PC test build with the badge's patches, and a script that drives it into a race on a virtual display (`tools/host/README.md`) |
 
 The set-ups for `setup_bench.py` were recorded on the PC build: a wrapper
 around each `TriangleSetup_*` wrote the function name, `work.texture` and
