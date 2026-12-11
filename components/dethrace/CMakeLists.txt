@@ -141,12 +141,23 @@ dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/pfpsetup.c
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2lit.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "void DRAW_ZTI_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
-    "#include \"dr_pow2_native.h\"\nDR_POW2_DEFINE(DRAW_ZTI_I8_D16_POW2, 1)\nvoid DRAW_ZTI_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
+    "#include \"dr_pow2_native.h\"\n#include \"dr_p2_addr.h\"\nDR_POW2_DEFINE(DRAW_ZTI_I8_D16_POW2, 1)\nvoid DRAW_ZTI_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN"
+    "intptr_t cb = 0" "DR_P2_BEGIN\n\tintptr_t cb = 0"
+    "FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n\tDR_P2_END")
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2unl.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "void DRAW_ZT_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
-    "#include \"dr_pow2_native.h\"\nDR_POW2_DEFINE(DRAW_ZT_I8_D16_POW2, 0)\nvoid DRAW_ZT_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
-foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c)
+    "#include \"dr_pow2_native.h\"\n#include \"dr_p2_addr.h\"\nDR_POW2_DEFINE(DRAW_ZT_I8_D16_POW2, 0)\nvoid DRAW_ZT_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN"
+    "intptr_t cb = 0" "DR_P2_BEGIN\n\tintptr_t cb = 0"
+    "FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n\tDR_P2_END")
+# The start of the power-of-two triangle functions without the x87 stack:
+# port/dr_p2_addr.h. The blended one (zb8p2ulb.c) has the same code. No
+# semicolons in the patch texts: CMake would split the argument there.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2ulb.c
+    "void BR_ASM_CALL TriangleRender_ZTB_I8_D16_POW2(" "#include \"dr_p2_addr.h\"\nvoid BR_ASM_CALL TriangleRender_ZTB_I8_D16_POW2("
+    "intptr_t cb = 0" "DR_P2_BEGIN\n\tintptr_t cb = 0"
+    "FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n\tDR_P2_END")
+foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c zb8p2ulb.c)
     list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/${f})
     list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${f})
 endforeach()
@@ -155,7 +166,7 @@ list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     foreach(h dr_zpt_native.h dr_zpti_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
             dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h
-            dr_arbitrary_native.h dr_pow2_native.h)
+            dr_arbitrary_native.h dr_pow2_native.h dr_p2_addr.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
     endforeach()
 endif()

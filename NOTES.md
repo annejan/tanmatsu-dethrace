@@ -107,7 +107,7 @@ them first.
   port/display.c:425-446; 6 ms vs 16 ms CPU there, d6f119b). Here: 1.9 ms
   a frame at 320x200, about 9 ms at 640x480. Blend must finish before
   Swap returns (game redraws the same 8-bit buffer). Badge-only check.
-- First measure builds 9 to 19 on the badge: the heartbeat "pipe:" line
+- First measure builds 9 to 20 on the badge: the heartbeat "pipe:" line
   says which core limits.
 
 ## Builds
@@ -223,8 +223,24 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    Next, decided by that line and the pipe line: decode the music ahead in
    a low-priority task without core affinity (into a ring, the audio task
    decoding itself when the ring runs low), so it fills idle time.
+20. (not yet on the badge) Start of the power-of-two triangle functions
+   (TriangleRender_ZT/ZTI/ZTB_I8_D16_POW2) without the x87 stack:
+   port/dr_p2_addr.h. Upstream computes the first scan line's colour and
+   depth offsets with 5 FILDs, 8 FXCHs and a magic add on the emulated
+   stack in memory, with __extendsfdf2 calls in the resolve checks. Same
+   float operations natively, same FSTP64 bits. Host check
+   (DR_P2_ADDR_CHECK, both run every triangle): 1.18 M triangles, 0
+   differ; negative control (-1 for -2 in depth) flagged all. rv32sim:
+   446 instructions fewer per triangle (ZTI empty triangle 596 -> 150).
 
 ## Lessons for the skill
+
+- A configure-time find-and-replace in CMake whose texts go through
+  ARGN: a semicolon in a "from" or "to" text splits the argument and
+  shifts every pair after it (the error then names a wrong text). Put
+  the code in macros in a header and keep the patch texts free of
+  semicolons. Source: components/dethrace/CMakeLists.txt, zb8p2ulb.c
+  patch (build 20). Badge: no. Belongs: scaffold.md.
 
 - An old-against-new check for code with no clean boundary: when a
   second copy of the code exists anyway (the second core's renamed

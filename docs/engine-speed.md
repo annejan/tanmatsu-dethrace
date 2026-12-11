@@ -78,6 +78,8 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 16 | Lit perspective mapper native (generated), `work.tsl` written back | 10.7 M scan lines compared on the PC, 0.9 M of them lit | about 2% of a race moves to the faster code |
 | 17 | Correctly rounded `sqrt` with integer steps, for the game code | 2.1 G values against the PC's C library; 2000 in the simulator against newlib | 774 to 144 instructions a call |
 | 18 | Trapezium code around the perspective mappers with local registers | 162 k triangles: old code on one side of the pipeline check, new on the other | app 3.7 KB smaller |
+| 19 | Mixer voice loop with its state in locals | 2 M random voices against the old code | 13-17 to 5-6 memory accesses a sample |
+| 20 | Start of the power-of-two triangle functions without the x87 stack | 1.18 M triangles, both ways each time | 446 instructions fewer a triangle |
 
 ## The techniques
 
@@ -260,7 +262,7 @@ predict a frame rate.
 
 ## What is left
 
-- Builds 9 to 18 still need a frame-rate measurement on the badge. The
+- Builds 9 to 20 still need a frame-rate measurement on the badge. The
   heartbeat's `pipe:` line shows which core waits for the other. That
   decides what comes next.
 - If the game core limits the frame rate: the 8-bit to RGB565 conversion
