@@ -133,8 +133,36 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    with memset (port/dr_memfill.h; 2%). Fog pass with locals and sky pairs
    skipped (port/dr_depth.h; 4%). Palette conversion with 32-bit stores.
    Host: fog 2933 frames and mapper 15.7 M scan lines identical.
+10. (not yet on the badge) Two-core triangle pipeline (port/dr_pipe.c):
+   the game task does each triangle's set-up, core 1 draws it, in order.
+   Core 1 runs a copy of the rasteriser objects with every global renamed
+   c1_* (tools/c1_objcopy.py); the set-up state goes through a 64-job ring
+   (1800 B a job, PSRAM). The heartbeat logs a "pipe:" line: triangles on
+   each core, flushes, core 0 wait and core 1 busy ms a frame. Host: check
+   mode 0 differ in 186 k compared triangles; threaded drive correct.
+   App 0x1e53e0 (5% of the partition free).
 
 ## Lessons for the skill
+
+- A second core can take an asm-to-C rasteriser without a rewrite: build
+  its objects twice, rename every defined global in the second copy with
+  `objcopy --redefine-syms` (c1_work, c1_eax, c1_TriangleRender_...), and
+  pass the set-up state from core 0 to core 1 as a struct copy. Core 0 runs
+  the original up to the end of the set-up (wrapped, then longjmp), core 1
+  runs the copy from a stub set-up that loads the state. Prove it on the
+  host first: a synchronous mode that draws every 7th triangle both ways
+  and compares the buffers. Source: port/dr_pipe.c, tools/c1_objcopy.py.
+  Badge: not yet. Belongs: symptoms.md (slow), display.md.
+- The hang in that pipeline was a lost wake-up, not a data race: "wake the
+  worker if the ring was empty" misses a worker that read head, found it
+  empty, and is about to sleep. Use a `sleeping` flag set before the second
+  check of head (both sides sequentially consistent). ThreadSanitizer found
+  no race; a "serialised" mode (flush after each job) working is the clue.
+  Source: port/dr_pipe.c worker(). Badge: not yet. Belongs: diagnostics.md.
+- ldgen matches an object listed in a linker fragment as `name.*.obj`, so
+  an extra object `c1_work.c.obj` is listed as `c1_work`. Source:
+  components/dethrace/linker.lf, esp-idf tools/ldgen/ldgen/entity.py:194.
+  Badge: not yet. Belongs: scaffold.md.
 
 - asm-to-C engines (BRender pentprim, x86emu): the emulated registers are
   globals, so every "instruction" is a load and a store, and byte stores

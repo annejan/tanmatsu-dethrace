@@ -13,6 +13,7 @@
 # the name of a source file without its ending, for that one file only.
 # BRender's rasterisers step through work (work.c), workspace (fpsetup.c)
 # and the emulated registers (x86emu.c) on every pixel: 1.2 KB, internal.
+# The same for the second core's copies of them (c1_*, port/dr_pipe.c).
 
 [scheme:dr_extram_bss]
 entries:
@@ -36,3 +37,8 @@ entries:
         fpsetup (default)
         pfpsetup (default)
         x86emu (default)
+        dr_pipe (default)
+        c1_work (default)
+        c1_fpsetup (default)
+        c1_pfpsetup (default)
+        c1_x86emu (default)

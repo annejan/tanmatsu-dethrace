@@ -140,6 +140,24 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
     endforeach()
 endif()
+# Triangles drawn on the second core (port/dr_pipe.c): match.c hands the
+# blocks of its primitive tables to the pipeline.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/match.c
+    "void BR_ASM_CALL TriangleRenderNull(brp_block *block, brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)"
+    "#include \"dr_pipe_match.h\"\nvoid BR_ASM_CALL TriangleRenderNull(brp_block *block, brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)")
+list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/match.c)
+list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/match.c ${P}/dr_pipe.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_pipe_match.h ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/dr_pipe_match.h COPYONLY)
+endif()
+# The objects the second core has a copy of: the triangle functions of the
+# Z-buffered rasterisers (every one a race uses), their set-up files and
+# the files that define the state they share.
+set(PG ${GEN}/lib/BRender-v1.3.2/drivers/pentprim)
+set(c1_draw ${PG}/fti8pizp.c ${PG}/zb8p2lit.c ${PG}/zb8p2unl.c
+    ${BR}/drivers/pentprim/zb8awtm.c ${BR}/drivers/pentprim/zb8.c ${BR}/drivers/pentprim/fti8_piz.c)
+set(c1_srcs ${c1_draw} ${PG}/fpsetup.c ${PG}/pfpsetup.c ${BR}/drivers/pentprim/work.c
+    ${GEN}/lib/BRender-v1.3.2/x86emu/x86emu.c)
 dr_glob(br_vfb      ${BR}/drivers/virtual_fb)
 # Clearing the depth buffer with memset(): port/dr_memfill.h.
 dr_patched_copy(lib/BRender-v1.3.2/core/pixelmap/cmemloops.c
@@ -290,7 +308,7 @@ dr_target("${br_pixelmap}" "${br_common_inc}"                     "${br_defs};__
 dr_target("${br_std}"      "${br_common_inc}"                     "${br_defs};__BR_V1DB__=0")
 dr_target("${br_v1db}"     "${BR}/core/v1db;${br_common_inc}"     "${br_defs}")
 dr_target("${br_softrend}" "${BR}/drivers/softrend/ddi;${br_common_inc};${x86emu_inc}" "${br_defs}")
-dr_target("${br_pentprim}" "${BR}/drivers/pentprim;${br_common_inc};${x86emu_inc}"       "${br_defs};DEFINE_BR_ENTRY_POINT;PARTS=0xffff")
+dr_target("${br_pentprim}" "${BR}/drivers/pentprim;${br_common_inc};${x86emu_inc};${PG}"       "${br_defs};DEFINE_BR_ENTRY_POINT;PARTS=0xffff")
 dr_target("${br_vfb}"      "${br_common_inc}"                     "${br_defs}")
 dr_target("${br_x86emu}"   "${GEN}/lib/BRender-v1.3.2/x86emu"     "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_smacker}"  "${D}/lib/libsmacker"                  "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
@@ -320,6 +338,44 @@ set_property(SOURCE ${P}/stb_vorbis_impl.c APPEND PROPERTY COMPILE_OPTIONS -w)
 if(DETHRACE_RELEASE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DETHRACE_RELEASE=1)
 endif()
+
+# --- the second core's drawing objects (port/dr_pipe.c) ------------------
+
+# The lists of set-up and triangle functions, read off the sources.
+idf_build_get_property(python PYTHON)
+execute_process(COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_pipe_list.py
+        ${PG}/dr_pipe_list.h ${GEN}/dr_pipe_list.cmake
+        --setup ${PG}/fpsetup.c ${PG}/pfpsetup.c --draw ${c1_draw}
+    RESULT_VARIABLE res OUTPUT_QUIET)
+if(NOT res EQUAL 0)
+    message(FATAL_ERROR "tools/gen_pipe_list.py failed")
+endif()
+include(${GEN}/dr_pipe_list.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_pipe_list.py)
+
+# The same sources once more, with the same options (directory-wide and per
+# file), then every symbol they define renamed c1_<name>
+# (tools/c1_objcopy.py). The renamed objects go into the component's library.
+add_library(dr_c1_src OBJECT ${c1_srcs})
+set(c1_dir ${CMAKE_CURRENT_BINARY_DIR}/c1)
+set(c1_objs)
+foreach(f ${c1_srcs})
+    get_filename_component(n ${f} NAME)
+    list(APPEND c1_objs ${c1_dir}/c1_${n}.obj)
+endforeach()
+add_custom_command(OUTPUT ${c1_objs}
+    COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/../../tools/c1_objcopy.py ${CMAKE_OBJCOPY} ${CMAKE_NM} ${c1_dir}
+        "$<TARGET_OBJECTS:dr_c1_src>"
+    DEPENDS dr_c1_src "$<TARGET_OBJECTS:dr_c1_src>" ${CMAKE_CURRENT_LIST_DIR}/../../tools/c1_objcopy.py
+    COMMAND_EXPAND_LISTS VERBATIM)
+set_source_files_properties(${c1_objs} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
+
+# The game task's half: each set-up stops the triangle function once it is
+# done, and the render calls mark where triangles may be queued.
+foreach(sym ${dr_pipe_setups} BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
+endforeach()
 
 # The badge has no working directory, and exit() must go back to the
 # launcher: port/dr_files.c and port/dr_tanmatsu.c. LoadKeyMapping: the
