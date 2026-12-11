@@ -96,8 +96,16 @@ file(GLOB br_pentprim ${BR}/drivers/pentprim/*.c)
 list(FILTER br_pentprim EXCLUDE REGEX "/(prim_|prm_|mmx_)[^/]*\\.c$")
 # The perspective texture mappers, native: port/dr_zpt_native.h and
 # port/dr_zpti_native.h (made by tools/gen_zpt_native.py) and port/dr_zpt.h,
-# around the originals.
+# around the originals. The trapezium code around them with local
+# registers (port/dr_x87_local.h): it sets each one before it reads it, also
+# after a scan line, and its callers set them again after it; the native
+# scan lines do not touch the global ones.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "static inline void TrapeziumRender_ZPT_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fogging, tBlend_enabled blend) {"
+    "static inline void TrapeziumRender_ZPT_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fogging, tBlend_enabled blend) {\n    DR_REGS_IN"
+    "static inline void TrapeziumRender_ZPTI_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fog, tBlend_enabled blend) {"
+    "static inline void TrapeziumRender_ZPTI_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fog, tBlend_enabled blend) {\n    DR_REGS_IN"
     "static inline void ScanlineRender_ZPT_I8_D16(int dirn,"
     "#include \"dr_zpt_native.h\"\nstatic inline void ScanlineRender_ZPT_I8_D16_emulated(int dirn,"
     "static inline void ScanlineRender_ZPTI_I8_D16(int dirn,"

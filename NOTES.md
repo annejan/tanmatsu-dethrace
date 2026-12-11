@@ -194,8 +194,22 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    Dead end: MungePedestrians' fabs(float - float) > float already
    compiles to float code (GCC narrows a widened compare); 1.9% there is
    something else, probably PSRAM misses over the pedestrian array.
+18. (not yet on the badge) TrapeziumRender_ZPT_I8_D16 and _ZPTI_ with local
+   registers (DR_REGS_IN, no copy back): each register is set before it is
+   read, also after a scan line, and the callers set them again; app 3.7 KB
+   smaller. Checked across versions: core 1's renamed copy built from the
+   old fti8pizp.c, core 0 from the new one, DR_PIPE_CHECK compares them:
+   162 k triangles, 0 differ; a deliberate off-by-one in the new ZPTI
+   trapezium gave 1111 differ (the check works).
 
 ## Lessons for the skill
+
+- An old-against-new check for code with no clean boundary: when a
+  second copy of the code exists anyway (the second core's renamed
+  objects), build that copy from the old source and the first from the new
+  one, and let the existing "draw both ways and compare" mode do the rest.
+  Prove the check with a deliberate one-pixel change first. Source:
+  build 18 notes, tools/c1_objcopy.py. Badge: no. Belongs: diagnostics.md.
 
 - newlib's double sqrt on a CPU without double hardware finds the root one
   bit at a time: 774 instructions a call. A correctly rounded replacement

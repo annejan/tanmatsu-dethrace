@@ -77,6 +77,7 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 15 | Affine power-of-two mappers native (by hand) | 152 k calls compared on the PC: workspace and whole buffers | 35 to 45% fewer instructions |
 | 16 | Lit perspective mapper native (generated), `work.tsl` written back | 10.7 M scan lines compared on the PC, 0.9 M of them lit | about 2% of a race moves to the faster code |
 | 17 | Correctly rounded `sqrt` with integer steps, for the game code | 2.1 G values against the PC's C library; 2000 in the simulator against newlib | 774 to 144 instructions a call |
+| 18 | Trapezium code around the perspective mappers with local registers | 162 k triangles: old code on one side of the pipeline check, new on the other | app 3.7 KB smaller |
 
 ## The techniques
 
@@ -179,6 +180,11 @@ same code. The build makes a second copy of the drawing objects:
 Check: `DR_PIPE_CHECK` runs without a second thread. It draws every few
 triangles both ways, into copies of the colour and depth buffers, and
 compares them.
+
+The same check also compares two versions of the code. Build the
+`c1_` copy from the old source and the game core's objects from the new
+one. Each checked triangle is then drawn by old and new code. A deliberate
+one-pixel change must make it fail. This proves that the check works.
 
 A hang during development was a lost wake-up, not a data race:
 ThreadSanitizer found nothing. "Wake the worker if the ring was empty"
