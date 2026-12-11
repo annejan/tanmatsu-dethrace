@@ -100,6 +100,16 @@ them first.
 - USB game controller support (2026-12-10: "a bit later on"): done in
   build 12, not yet tried with a pad.
 
+- Next round (2026-12-11, "for a next round"): palette conversion on the
+  PPA. Blend engine reads 8-bit as L8 through a 256-entry ARGB8888 table;
+  stock ESP-IDF lacks it, tanmatsu-redalert has a patched
+  components/esp_driver_ppa (ppa_blend_set_l8_clut(), used in
+  port/display.c:425-446; 6 ms vs 16 ms CPU there, d6f119b). Here: 1.9 ms
+  a frame at 320x200, about 9 ms at 640x480. Blend must finish before
+  Swap returns (game redraws the same 8-bit buffer). Badge-only check.
+- First measure builds 9 to 18 on the badge: the heartbeat "pipe:" line
+  says which core limits.
+
 ## Builds
 
 Race fps from the heartbeat (made = shown), loading = race load in s.
