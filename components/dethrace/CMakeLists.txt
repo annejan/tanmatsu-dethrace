@@ -94,13 +94,14 @@ dr_glob(br_softrend ${BR}/drivers/softrend)
 # prim_*.c, prm_*.c and mmx_*.c are included by match.c, not compiled alone.
 file(GLOB br_pentprim ${BR}/drivers/pentprim/*.c)
 list(FILTER br_pentprim EXCLUDE REGEX "/(prim_|prm_|mmx_)[^/]*\\.c$")
-# The perspective texture mapper, native: port/dr_zpt_native.h (made by
-# tools/gen_zpt_native.py) and port/dr_zpt.h, around the original.
+# The perspective texture mappers, native: port/dr_zpt_native.h and
+# port/dr_zpti_native.h (made by tools/gen_zpt_native.py) and port/dr_zpt.h,
+# around the originals.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c
     "static inline void ScanlineRender_ZPT_I8_D16(int dirn,"
     "#include \"dr_zpt_native.h\"\nstatic inline void ScanlineRender_ZPT_I8_D16_emulated(int dirn,"
     "static inline void ScanlineRender_ZPTI_I8_D16(int dirn,"
-    "#include \"dr_zpt.h\"\nstatic inline void ScanlineRender_ZPTI_I8_D16(int dirn,")
+    "#include \"dr_zpti_native.h\"\n#include \"dr_zpt.h\"\nstatic inline void ScanlineRender_ZPTI_I8_D16_emulated(int dirn,")
 # Triangle set-up with local registers: port/dr_x87_local.h. The set-up
 # native: port/dr_setup_native.h and port/dr_arbitrary_native.h (by hand),
 # port/dr_*setup*_native.h
@@ -144,7 +145,7 @@ endforeach()
 list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/fti8pizp.c)
 list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    foreach(h dr_zpt_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
+    foreach(h dr_zpt_native.h dr_zpti_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
             dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h
             dr_arbitrary_native.h dr_pow2_native.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)

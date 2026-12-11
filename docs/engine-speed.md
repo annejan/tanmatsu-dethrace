@@ -75,6 +75,7 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 11 | Native triangle set-up (generated) | 8703 set-ups compared in the simulator; 185 k triangles on the PC | set-up instructions 1.49 M to 0.43 M |
 | 14 | Native set-up for textures of any width (by hand) | 6014 set-ups compared in the simulator; 172 k triangles on the PC | 2400 to 1073 instructions a set-up |
 | 15 | Affine power-of-two mappers native (by hand) | 152 k calls compared on the PC: workspace and whole buffers | 35 to 45% fewer instructions |
+| 16 | Lit perspective mapper native (generated), `work.tsl` written back | 10.7 M scan lines compared on the PC, 0.9 M of them lit | about 2% of a race moves to the faster code |
 
 ## The techniques
 
@@ -214,7 +215,7 @@ pentprim sources build with `-ffp-contract=off`. The cost was 0.7%.
 | `DR_ZPT_CHECK`, `DR_PIPE_CHECK` | PC check builds: old and new code on the same input, compared |
 | `tools/rv32sim.py` | A small RV32IMFC interpreter in Python. It loads the badge's ELF, calls one function, and counts instructions, loads and stores. ROM soft-float runs in Python with the same IEEE results. |
 | `tools/setup_bench.py` | Runs recorded triangle set-ups through two ELFs in the simulator and writes the globals after each call, for a byte comparison |
-| `tools/gen_zpt_native.py`, `tools/gen_setup_native.py` | Generate the native functions from upstream at build time |
+| `tools/gen_zpt_native.py`, `tools/gen_setup_native.py` | Generate the native functions from upstream. They run by hand; their output in `port/` is committed. |
 | `tools/c1_objcopy.py`, `tools/gen_pipe_list.py` | Make the second core's copy of the drawing objects |
 
 The set-ups for `setup_bench.py` were recorded on the PC build: a wrapper

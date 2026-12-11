@@ -129,8 +129,8 @@ without these.
     (`port/dr_x87_local.h`, `tools/gen_zpt_native.py`).
   - The perspective texture mapper is split into 20 copies, one for each
     direction and blend mode (`port/dr_zpt.h`).
-  - The triangle set-up is translated to native C at build time
-    (`tools/gen_setup_native.py`).
+  - The triangle set-up is translated to native C by a script
+    (`tools/gen_setup_native.py`); the result is committed.
   - The second core draws the triangles while the first core sets up the
     next ones (`port/dr_pipe.c`).
   Each change after the `float` stack was checked on a PC: the old and the

@@ -177,6 +177,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    synthetic 16-line call: 35-45% fewer instructions, same buffers and
    workspace as build 14. PC, DR_POW2_CHECK: 132 k lit and 20 k unlit
    calls compared (workspace, colour and depth buffers), 0 differ.
+16. (not yet on the badge) Lit perspective mapper native: tools/gen_zpt_native.py
+   takes a function name and now also writes port/dr_zpti_native.h
+   (ScanlineRender_ZPTI_I8_D16, 2.4% of a race in build 8), 10 copies in
+   port/dr_zpt.h. Both generated mappers now write work.tsl back at the
+   end, and DR_ZPT_CHECK compares work.tsl too (before, the emulated run
+   came last and would have hidden a difference there). PC: 10.7 M scan
+   lines compared, 914 k of them lit, 0 differ. App 0x1dce80 (7% free).
 
 ## Lessons for the skill
 

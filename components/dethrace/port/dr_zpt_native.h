@@ -190,7 +190,7 @@ nodraw:
     // cmp		edi,ecx
     // jg_&dirn    ScanlineRender_ZPT&fogging&&blend&_I8_D16_&size&_&dirn&_done
     if (dirn == DIR_F && edi.v > ecx.v || dirn == DIR_B && edi.v < ecx.v) {
-        return;
+        goto dr_tsl_out;
     }
 
     // ; Interpolate z
@@ -483,4 +483,6 @@ donev:
     ebx.v = tsl.z;
     // jmp		next_pixel
     goto next_pixel;
+dr_tsl_out:
+    work.tsl = tsl;
 }
