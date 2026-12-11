@@ -39,6 +39,11 @@ Leave out the DOS and Windows programs. The names may be in any case.
 The game writes its settings and saved games in `/carma`. The debug build
 writes its log in `/dethrace`.
 
+The game draws 320x200 pictures. For 640x480 (sharper, but slower), set
+`Hires = 1` in `/dethrace/dethrace.ini` on the SD card. The app writes that
+file with `Hires = 0` at its first start. The 640x480 data is in
+`DATA/64X48X8`.
+
 If the data is missing, the app says where to put it and goes back to the
 launcher on a key.
 

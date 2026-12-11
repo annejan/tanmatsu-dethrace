@@ -158,6 +158,11 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    a race with no menu up (DoInterfaceScreen wrapped), a menu layout
    otherwise; a button held over a layout change waits for its release.
    Logic tested on the PC with stub reports; no pad on the badge yet.
+13. (not yet on the badge) 640x480 switch: the app writes
+   /sd/dethrace/dethrace.ini with Hires = 0 at the first start; Hires = 1
+   is the harness's own option (harness.c). The PC tests ran at 640x480
+   all along (scratch xdg/dethrace/dethrace.ini), so the engine side is
+   tested; the badge speed at 640x480 is not.
 
 ## Lessons for the skill
 

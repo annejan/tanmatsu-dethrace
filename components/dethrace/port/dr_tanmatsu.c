@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "badge_hid_host.h"
@@ -60,12 +61,35 @@ const char* dr_game_dir(void) {
 
 __attribute__((noreturn)) void __wrap_exit(int status);
 
+// The harness reads DR_DATA_DIR/dethrace.ini (OS_GetPrefPath() in
+// port/dr_os.c). Written once, so that the picture size can be switched by
+// editing it on the card: Hires = 1 is 640x480, slower than 320x200.
+static void write_default_ini(void) {
+    static const char path[] = DR_DATA_DIR "/dethrace.ini";
+    if (access(path, F_OK) == 0) {
+        return;
+    }
+    mkdir(DR_DATA_DIR, 0755);
+    FILE* f = fopen(path, "w");
+    if (f == NULL) {
+        ESP_LOGW(TAG, "Could not write %s", path);
+        return;
+    }
+    fputs("; Carmageddon on the Tanmatsu. Read at start.\n"
+          "; Hires = 1: 640x480 pictures (slower); 0: 320x200.\n"
+          "[General]\n"
+          "Hires = 0\n",
+          f);
+    fclose(f);
+}
+
 static void game_task(void* arg) {
     (void)arg;
     // --dir sets the game's folder (Harness_DetectAndSetWorkingDirectory):
     // the harness then chdir()s there, which port/dr_files.c keeps.
     // No signal handler: there are no POSIX signals here.
     static char* argv[] = {"dethrace", "--dir", game_dir, "--no-signal-handler", NULL};
+    write_default_ini();
     ESP_LOGI(TAG, "Starting dethrace, data in %s", game_dir);
     tpk_sdlog_flush();
     int result = dethrace_main(4, argv);
