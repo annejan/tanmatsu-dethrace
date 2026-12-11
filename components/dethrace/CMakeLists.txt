@@ -101,24 +101,28 @@ dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c
     "#include \"dr_zpt_native.h\"\nstatic inline void ScanlineRender_ZPT_I8_D16_emulated(int dirn,"
     "static inline void ScanlineRender_ZPTI_I8_D16(int dirn,"
     "#include \"dr_zpt.h\"\nstatic inline void ScanlineRender_ZPTI_I8_D16(int dirn,")
-# Triangle set-up with local registers: port/dr_x87_local.h.
+# Triangle set-up with local registers: port/dr_x87_local.h. The set-up
+# native: port/dr_setup_native.h (by hand), port/dr_*setup*_native.h
+# (tools/gen_setup_native.py); the originals stay, renamed *_emulated.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fpsetup.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{"
-    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
+    "#include \"dr_fpsetup_native.h\"\nstatic int SETUP_FLOAT_emulated(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
     "return FPSETUP_EMPTY_TRIANGLE" "return DR_REGS_OUT, FPSETUP_EMPTY_TRIANGLE"
     "return FPSETUP_SUCCESS" "return DR_REGS_OUT, FPSETUP_SUCCESS"
     "void SETUP_FLOAT_PARAM(int comp, char *param /*unused*/, fp64_t *s_p, fp64_t *d_p_x, uint32_t conv, int is_unsigned)\n{"
-    "void SETUP_FLOAT_PARAM(int comp, char *param /*unused*/, fp64_t *s_p, fp64_t *d_p_x, uint32_t conv, int is_unsigned)\n{\n    DR_REGS_IN"
+    "#include \"dr_setup_native.h\"\nvoid SETUP_FLOAT_PARAM_emulated(int comp, char *param /*unused*/, fp64_t *s_p, fp64_t *d_p_x, uint32_t conv, int is_unsigned)\n{\n    DR_REGS_IN"
     "}\n\n// SETUP_FLAGS macro" "DR_REGS_OUT_STMT\n}\n\n// SETUP_FLAGS macro")
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/pfpsetup.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{"
-    "static int SETUP_FLOAT(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
+    "#include \"dr_pfpsetup_native.h\"\nstatic int SETUP_FLOAT_emulated(brp_vertex *v0, brp_vertex *v1, brp_vertex *v2)\n{\n    DR_REGS_IN"
     "return FPSETUP_EMPTY_TRIANGLE" "return DR_REGS_OUT, FPSETUP_EMPTY_TRIANGLE"
     "return FPSETUP_SUCCESS" "return DR_REGS_OUT, FPSETUP_SUCCESS"
-    "void SETUP_FLOAT_UV_PERSPECTIVE() {" "void SETUP_FLOAT_UV_PERSPECTIVE() {\n    DR_REGS_IN"
-    "}\n\nvoid TriangleSetup_ZPT(" "DR_REGS_OUT_STMT\n}\n\nvoid TriangleSetup_ZPT(")
+    "void SETUP_FLOAT_UV_PERSPECTIVE() {" "#include \"dr_pfpsetup_uv_native.h\"\nvoid SETUP_FLOAT_UV_PERSPECTIVE_emulated() {\n    DR_REGS_IN"
+    "}\n\nvoid TriangleSetup_ZPT(" "DR_REGS_OUT_STMT\n}\n\nvoid TriangleSetup_ZPT("
+    "int SETUP_FLOAT_CHECK_PERSPECTIVE_CHEAT() {"
+    "#include \"dr_pfpsetup_cheat_native.h\"\nint SETUP_FLOAT_CHECK_PERSPECTIVE_CHEAT_emulated() {")
 # The lit and unlit power-of-two rasterisers set every register before they
 # read it, and their caller reads none after: local registers, no copy back.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2lit.c
@@ -136,7 +140,8 @@ endforeach()
 list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/fti8pizp.c)
 list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    foreach(h dr_zpt_native.h dr_zpt.h dr_x87_local.h)
+    foreach(h dr_zpt_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
+            dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
     endforeach()
 endif()
@@ -310,6 +315,9 @@ dr_target("${br_v1db}"     "${BR}/core/v1db;${br_common_inc}"     "${br_defs}")
 dr_target("${br_softrend}" "${BR}/drivers/softrend/ddi;${br_common_inc};${x86emu_inc}" "${br_defs}")
 dr_target("${br_pentprim}" "${BR}/drivers/pentprim;${br_common_inc};${x86emu_inc};${PG}"       "${br_defs};DEFINE_BR_ENTRY_POINT;PARTS=0xffff")
 dr_target("${br_vfb}"      "${br_common_inc}"                     "${br_defs}")
+# The rasterisers without fused multiply-add: x86 has none, so the host
+# tests (the same C on the PC) then check the badge's results bit for bit.
+set_property(SOURCE ${br_pentprim} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
 dr_target("${br_x86emu}"   "${GEN}/lib/BRender-v1.3.2/x86emu"     "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_smacker}"  "${D}/lib/libsmacker"                  "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_inih}"     "${D}/lib/inih"                        "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")

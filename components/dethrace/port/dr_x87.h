@@ -51,24 +51,24 @@ extern unsigned       x87_slow_adds;
 // 0-based
 #define BYTE2(x) ((unsigned int)x >> (2 << 3)) & 0xff
 
-static inline x87_slot* x87_slot_at(x86emu_state_t* st, int i) {
+static inline __attribute__((always_inline)) x87_slot* x87_slot_at(x86emu_state_t* st, int i) {
     return &st->x87_stack[st->x87_stack_top - i];
 }
 
-static inline double x87_bits_double(uint64_t b) {
+static inline __attribute__((always_inline)) double x87_bits_double(uint64_t b) {
     double d;
     memcpy(&d, &b, sizeof(d));
     return d;
 }
 
-static inline uint64_t x87_double_bits(double d) {
+static inline __attribute__((always_inline)) uint64_t x87_double_bits(double d) {
     uint64_t b;
     memcpy(&b, &d, sizeof(b));
     return b;
 }
 
 // 2^k as a float, for -126 <= k <= 127.
-static inline float x87_pow2f(int k) {
+static inline __attribute__((always_inline)) float x87_pow2f(int k) {
     const uint32_t b = (uint32_t)(127 + k) << 23;
     float          f;
     memcpy(&f, &b, sizeof(f));
@@ -76,12 +76,12 @@ static inline float x87_pow2f(int k) {
 }
 
 // The magic number's unbiased exponent.
-static inline int x87_magic_exp(uint64_t magic) {
+static inline __attribute__((always_inline)) int x87_magic_exp(uint64_t magic) {
     return (int)((magic >> 52) & 0x7ff) - 1023;
 }
 
 // v in units of 2^(E-52): the number the x87 leaves in the low mantissa bits.
-static inline int64_t x87_magic_units(const x87_slot* s) {
+static inline __attribute__((always_inline)) int64_t x87_magic_units(const x87_slot* s) {
     const float scaled = s->v * x87_pow2f(52 - x87_magic_exp(s->magic));
     if (fabsf(scaled) < 2.0e9f) {
         return (int64_t)__builtin_lrintf(scaled);
@@ -89,17 +89,23 @@ static inline int64_t x87_magic_units(const x87_slot* s) {
     return (int64_t)__builtin_llrintf(scaled);
 }
 
-// The x87 value of a marked slot, as a float: the real add. Slow, rare.
-static inline void x87_resolve(x87_slot* s) {
+// The x87 value of a marked slot, as a float: the real add. Slow, rare. By
+// value, not inlined: a slot whose address is taken stays in memory.
+__attribute__((noinline, cold)) static float x87_resolve_value(float v, uint64_t magic) {
+    x87_slot s = {.v = v, .magic = magic};
+    x87_slow_adds++;
+    return (float)x87_bits_double(magic + (uint64_t)x87_magic_units(&s));
+}
+
+static inline __attribute__((always_inline)) void x87_resolve(x87_slot* s) {
     if (s->magic != 0) {
-        x87_slow_adds++;
-        s->v     = (float)x87_bits_double(s->magic + (uint64_t)x87_magic_units(s));
+        s->v     = x87_resolve_value(s->v, s->magic);
         s->magic = 0;
     }
 }
 
 // The value of slot i for arithmetic.
-static inline float* x87_ref(x86emu_state_t* st, int i) {
+static inline __attribute__((always_inline)) float* x87_ref(x86emu_state_t* st, int i) {
     x87_slot* s = x87_slot_at(st, i);
     x87_resolve(s);
     return &s->v;
@@ -109,11 +115,11 @@ static inline float* x87_ref(x86emu_state_t* st, int i) {
 
 // 1.5 * 2^E with E >= 20, as the set-up's conversion constants are. A double
 // one may carry a small offset in its low bits (fconv_d16_12[1]).
-static inline int x87_is_magic64(uint64_t b) {
+static inline __attribute__((always_inline)) int x87_is_magic64(uint64_t b) {
     return (b >> 63) == 0 && ((b >> 32) & 0xfffff) == 0x80000 && x87_magic_exp(b) >= 20;
 }
 
-static inline void x87_add_bits64(x86emu_state_t* st, uint64_t b) {
+static inline __attribute__((always_inline)) void x87_add_bits64(x86emu_state_t* st, uint64_t b) {
     x87_slot* s = x87_slot_at(st, 0);
     if (s->magic == 0 && x87_is_magic64(b)) {
         s->magic = b;
@@ -123,7 +129,7 @@ static inline void x87_add_bits64(x86emu_state_t* st, uint64_t b) {
     s->v = (float)((double)s->v + x87_bits_double(b));
 }
 
-static inline void x87_add_float(x86emu_state_t* st, float f) {
+static inline __attribute__((always_inline)) void x87_add_float(x86emu_state_t* st, float f) {
     uint32_t b;
     memcpy(&b, &f, sizeof(b));
     const int e = (int)((b >> 23) & 0xff) - 127;
@@ -134,7 +140,7 @@ static inline void x87_add_float(x86emu_state_t* st, float f) {
     x87_slot_at(st, 0)->v += f;  // keeps the mark
 }
 
-static inline void x87_store_double(x86emu_state_t* st, void* dest) {
+static inline __attribute__((always_inline)) void x87_store_double(x86emu_state_t* st, void* dest) {
     x87_slot* s = x87_slot_at(st, 0);
     uint64_t  b;
     if (s->magic != 0) {
@@ -145,7 +151,7 @@ static inline void x87_store_double(x86emu_state_t* st, void* dest) {
     memcpy(dest, &b, sizeof(b));
 }
 
-static inline void x87_store_float(x86emu_state_t* st, void* dest) {
+static inline __attribute__((always_inline)) void x87_store_float(x86emu_state_t* st, void* dest) {
     x87_slot* s = x87_slot_at(st, 0);
     float     f;
     if (s->magic != 0 && (s->magic & 0x1fffffff) == 0) {
@@ -163,7 +169,7 @@ static inline void x87_store_float(x86emu_state_t* st, void* dest) {
 }
 
 // dest += src or dest -= src, for two stack slots.
-static inline void x87_addsub_slots(x86emu_state_t* st, int dest, int src, int subtract) {
+static inline __attribute__((always_inline)) void x87_addsub_slots(x86emu_state_t* st, int dest, int src, int subtract) {
     x87_slot* d = x87_slot_at(st, dest);
     x87_slot* r = x87_slot_at(st, src);
     if (r->magic != 0) {
@@ -182,7 +188,7 @@ static inline void x87_addsub_slots(x86emu_state_t* st, int dest, int src, int s
     d->v = subtract ? d->v - r->v : d->v + r->v;  // keeps d's mark
 }
 
-static inline void x87_sub_float(x86emu_state_t* st, float f) {
+static inline __attribute__((always_inline)) void x87_sub_float(x86emu_state_t* st, float f) {
     x87_slot* s = x87_slot_at(st, 0);
     if (s->magic != 0 && s->magic == x87_double_bits((double)f)) {
         s->magic = 0;  // the magic number taken off again
@@ -191,13 +197,13 @@ static inline void x87_sub_float(x86emu_state_t* st, float f) {
     s->v -= f;  // keeps the mark
 }
 
-static inline void x87_push(x86emu_state_t* st, float v) {
+static inline __attribute__((always_inline)) void x87_push(x86emu_state_t* st, float v) {
     x87_slot* s = &st->x87_stack[++st->x87_stack_top];
     s->v        = v;
     s->magic    = 0;
 }
 
-static inline void x87_pop(x86emu_state_t* st) {
+static inline __attribute__((always_inline)) void x87_pop(x86emu_state_t* st) {
     x87_slot* s = x87_slot_at(st, 0);
     s->v        = 0;
     s->magic    = 0;
