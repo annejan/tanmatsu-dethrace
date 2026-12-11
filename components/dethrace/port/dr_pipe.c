@@ -373,6 +373,11 @@ static void flush(void) {
 
 // --- The game task ---------------------------------------------------------
 
+// port/dr_pipe_sync.h: the game is about to draw into the buffers itself.
+void dr_pipe_sync(void) {
+    flush();
+}
+
 #ifdef DR_PIPE_CHECK
 static unsigned long checked, differ;
 static uint8_t *     saved_c, *saved_z, *orig_c, *orig_z;
@@ -559,7 +564,33 @@ struct br_model;
 struct br_material;
 struct br_pixelmap;
 DR_PIPE_WRAP_VOID(BrZbSceneRenderAdd, (struct br_actor * tree), (tree))
-DR_PIPE_WRAP_VOID(BrZbSceneRenderEnd, (void), ())
+
+// BrZbSceneRenderBegin() to BrZbSceneRenderEnd() is one render call: the
+// game adds a scene's actors one by one in between (one call per track
+// column, brucetrk.c), and a flush after each cost about 50 waits a frame.
+// What the game draws itself in between waits for the queue first
+// (dr_pipe_flush_wraps.h).
+static int scene_open;
+void       __real_BrZbSceneRenderBegin(struct br_actor* world, struct br_actor* camera, struct br_pixelmap* colour,
+                                       struct br_pixelmap* depth_buffer);
+void       __wrap_BrZbSceneRenderBegin(struct br_actor* world, struct br_actor* camera, struct br_pixelmap* colour,
+                                       struct br_pixelmap* depth_buffer) {
+    if (!scene_open) {
+        scene_open = 1;
+        enter();
+    }
+    __real_BrZbSceneRenderBegin(world, camera, colour, depth_buffer);
+}
+void __real_BrZbSceneRenderEnd(void);
+void __wrap_BrZbSceneRenderEnd(void) {
+    enter();
+    __real_BrZbSceneRenderEnd();
+    leave();
+    if (scene_open) {
+        scene_open = 0;
+        leave();
+    }
+}
 DR_PIPE_WRAP_VOID(BrZbSceneRender,
                   (struct br_actor * world, struct br_actor* camera, struct br_pixelmap* colour,
                    struct br_pixelmap* depth_buffer),

@@ -255,8 +255,25 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    drops back past half full. Heartbeat "audio:" line adds decoding ms a
    second and music underruns (a few at each track start are expected).
    Badge-only code: no PC check.
+23. (not yet on the badge) Fewer waits for the second core. The game adds a
+   scene's actors one call at a time (BrZbSceneRenderAdd per track column),
+   and leave() flushed after each: about 50 waits a frame. Now
+   BrZbSceneRenderBegin()..End() is one render call (wrapped). The game's
+   own drawing inside a scene waits first: DR_PIPE_SYNC at the entry of
+   DepthEffect, DoHorizon (depth.c), DrawLine3D, SmokeCircle, DrawTheGlow
+   (spark.c), port/dr_pipe_sync.h. Found with tools/pipe_trap.py on the
+   PC (buffers PROT_NONE while triangles are queued): without the syncs
+   DepthEffect faults every frame (2630 in a race), with them 0; smoke and
+   a crash were in the run. The others from reading what those scenes call.
 
 ## Lessons for the skill
+
+- To find where a game touches the frame buffer itself while a second
+  core still draws into it (on the PC): page-protect the buffers while
+  work is queued, let the worker run only in a flush, and log the
+  faulting instruction with its callers. One race gave the complete list
+  (one function every frame). Source: tools/pipe_trap.py (build 23).
+  Badge: no. Belongs: diagnostics.md.
 
 - A configure-time find-and-replace in CMake whose texts go through
   ARGN: a semicolon in a "from" or "to" text splits the argument and
