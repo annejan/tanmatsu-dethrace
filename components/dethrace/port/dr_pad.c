@@ -5,7 +5,7 @@
 //
 // tpk_badge_hid reads the pad (it numbers the buttons by their place, as on
 // an Xbox pad: A at the bottom, B right, X left, Y top). The input task
-// (port/dr_input.c) calls dr_pad_sample() every 5 ms while a pad is
+// (port/dr_input.c) calls dr_pad_sample() every tick (10 ms) while a pad is
 // connected; the game task calls dr_pad_pump() and gets the keys below.
 // A button that went down and up between two pumps still counts as pressed
 // once, so a short tap is not lost.

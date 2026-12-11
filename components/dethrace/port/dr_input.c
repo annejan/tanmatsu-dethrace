@@ -304,9 +304,12 @@ static void drain_task(void* arg) {
     bsp_input_event_t event;
     bool              pad = false;
     while (!atomic_load(&stopping)) {
-        // A connected game controller is looked at every 5 ms
-        // (port/dr_pad.c), so that a short press is seen.
-        const BaseType_t got = xQueueReceive(bsp_queue, &event, pdMS_TO_TICKS(pad ? 5 : 100));
+        // A connected game controller is looked at every tick (10 ms at
+        // CONFIG_FREERTOS_HZ 100; port/dr_pad.c), so that a short press is
+        // seen. Never 0 ticks: pdMS_TO_TICKS(5) is 0 at 100 Hz, and this
+        // task (priority 6, core 1) then spun and starved the drawing.
+        const TickType_t wait = pad ? 1 : pdMS_TO_TICKS(100);
+        const BaseType_t got  = xQueueReceive(bsp_queue, &event, wait);
         pad                  = dr_pad_sample();
         if (got != pdTRUE) {
             continue;

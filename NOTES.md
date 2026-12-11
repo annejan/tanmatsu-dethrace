@@ -171,7 +171,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    0 differ. App 0x1d8180 (8% free). Left: the arbitrary-width set-up
    (ARBITRARY_SETUP and its helpers, 2650 instructions, 7% of set-ups).
 12. (not yet on the badge) USB game controller (port/dr_pad.c): sampled
-   every 5 ms on the input task, keys on the game task; a driving layout in
+   every tick (10 ms; build 24) on the input task, keys on the game task; a driving layout in
    a race with no menu up (DoInterfaceScreen wrapped), a menu layout
    otherwise; a button held over a layout change waits for its release.
    Logic tested on the PC with stub reports; no pad on the badge yet.
@@ -265,8 +265,22 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    PC (buffers PROT_NONE while triangles are queued): without the syncs
    DepthEffect faults every frame (2630 in a race), with them 0; smoke and
    a crash were in the run. The others from reading what those scenes call.
+24. Build 23 on the badge, with a USB pad for the first time: black screen
+   at the start of a race, twice; stall record: the game task in flush(),
+   the drawing worker never ran its first instruction. Cause, since build
+   12: the input task waited pdMS_TO_TICKS(5) for events while a pad is
+   connected, which is 0 ticks at CONFIG_FREERTOS_HZ 100: a busy loop at
+   priority 6 on core 1, above the worker and the heartbeat. Now 1 tick
+   (10 ms). The pad itself: "so much nicer than the tiny arrows".
 
 ## Lessons for the skill
+
+- pdMS_TO_TICKS(n) is 0 for n below one tick (10 ms at the default
+  CONFIG_FREERTOS_HZ 100): a queue wait with it is a busy loop. On core 1
+  at priority 6 it starved a priority-2 drawing task: black screen, the
+  stall record showed the worker at its first instruction. Wait at least
+  1 tick. Source: port/dr_input.c (build 24). Badge: yes. Belongs:
+  symptoms.md.
 
 - To find where a game touches the frame buffer itself while a second
   core still draws into it (on the PC): page-protect the buffers while
