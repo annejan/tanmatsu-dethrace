@@ -25,6 +25,7 @@
 #include "dr_sdcache.h"
 #include "esp_heap_caps.h"
 
+extern bool               dr_pipe_profile_worker;
 extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 extern unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
 #include "esp_log.h"
@@ -210,7 +211,12 @@ void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
     xTaskCreatePinnedToCore(heartbeat_task, "dr-heartbeat", 3072, NULL, 2, NULL, 1);
     // The last minute before the quit: DR_PROFILE_FILE, for
     // port-kit/tools/profile_report.py.
-    if (game_handle != NULL) {
+    // With DR_DATA_DIR/profile_core1 on the card: the drawing worker on
+    // core 1 instead (started with it, port/dr_pipe.c).
+    if (access(DR_DATA_DIR "/profile_core1", F_OK) == 0) {
+        dr_pipe_profile_worker = true;
+        ESP_LOGI(TAG, "Profiling the drawing worker on core 1");
+    } else if (game_handle != NULL) {
         tpk_profiler_start(game_handle, 0);
     }
 #endif

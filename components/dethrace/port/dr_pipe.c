@@ -271,6 +271,8 @@ static void draw_job(dr_job* job) {
 }
 
 #ifdef ESP_PLATFORM
+#include "tpk_profiler.h"
+bool                dr_pipe_profile_worker;  // set by port/dr_tanmatsu.c
 static TaskHandle_t worker_task;
 
 static void worker(void* arg) {
@@ -312,7 +314,13 @@ static int start_worker(void) {
     }
     // Below everything else on the second core (audio 10, display 8, input
     // 6, the CD loader 3): they come first.
-    return xTaskCreatePinnedToCore(worker, "dr-pipe", 8192, NULL, 2, &worker_task, 1) == pdPASS;
+    if (xTaskCreatePinnedToCore(worker, "dr-pipe", 8192, NULL, 2, &worker_task, 1) != pdPASS) {
+        return 0;
+    }
+    if (dr_pipe_profile_worker) {
+        tpk_profiler_start(worker_task, 1);  // port/dr_tanmatsu.c
+    }
+    return 1;
 }
 #elif !defined(DR_PIPE_CHECK)
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;

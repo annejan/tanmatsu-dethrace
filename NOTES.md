@@ -297,6 +297,15 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    them RenderShadows swaps shade table pixel pointers
    (gSaved_shade_tables) and calls BrMaterialUpdate, which queued shadow
    triangles may still use; under 1 ms a frame to gain.
+   Build 26 on the badge: plays fine, lots of smoke (many crashes): race
+   11.7-15.5 fps, core 0 waited 18-25 ms a frame, core 1 awake 27-47 ms.
+   Game-core profile (60 s): flush 19.4% + now_us 24% by caller, the
+   full-queue wait in dr_pipe_render 4.7%, present (palette conversion)
+   about 9% (menus included), job capture (DR_STATE_SAVE) 3.6%. Core 1 is
+   the limit in the scene.
+27. (not yet on the badge) Profile switch: with /sd/dethrace/profile_core1
+   on the card the profiler samples the drawing worker on core 1 instead
+   of the game task (started with the worker, port/dr_pipe.c).
 
 ## Lessons for the skill
 
