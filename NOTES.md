@@ -272,6 +272,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    connected, which is 0 ticks at CONFIG_FREERTOS_HZ 100: a busy loop at
    priority 6 on core 1, above the worker and the heartbeat. Now 1 tick
    (10 ms). The pad itself: "so much nicer than the tiny arrows".
+   Build 24 on the badge (2026-12-11, pad in): plays well, no flicker,
+   fog and sparks right, music "smooth as silk", 0 underruns. Race 12.5-19
+   fps (build 21: 12-17); flushes 107-268 per 4 s (was 700-860); core 0
+   still waits 13-21 ms a frame: DepthEffect (fog, every frame) needs all
+   triangles drawn, then fogs on core 0 while core 1 idles, then End
+   waits again. Next: the fog pass as a job on core 1, in order with the
+   triangles. Decoding ms in the heartbeat is wall time around the decode
+   call (preempted by the worker), so 180-390 ms a second overstates it.
 
 ## Lessons for the skill
 
