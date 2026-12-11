@@ -107,7 +107,7 @@ them first.
   port/display.c:425-446; 6 ms vs 16 ms CPU there, d6f119b). Here: 1.9 ms
   a frame at 320x200, about 9 ms at 640x480. Blend must finish before
   Swap returns (game redraws the same 8-bit buffer). Badge-only check.
-- First measure builds 9 to 20 on the badge: the heartbeat "pipe:" line
+- First measure builds 9 to 21 on the badge: the heartbeat "pipe:" line
   says which core limits.
 
 ## Builds
@@ -232,6 +232,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    (DR_P2_ADDR_CHECK, both run every triangle): 1.18 M triangles, 0
    differ; negative control (-1 for -2 in depth) flagged all. rv32sim:
    446 instructions fewer per triangle (ZTI empty triangle 596 -> 150).
+21. (not yet on the badge) The same native start in the triangle functions
+   for textures of any width (zb8awtm.c: ZT, ZTI, ZTB; most of a race's
+   triangles) and without a texture (zb8.c, TriangleRender_Z_I8_D16):
+   DR_ADDR_OPEN/CLOSE around upstream's x87 block, which stays as the
+   fallback. dr_patched_copy() takes "ALL:" texts for code that is there
+   more than once. Host check: 327 k of these triangles, 0 differ (pow2
+   still 0 in 1.5 M); negative control flagged all. Same block as build 20:
+   about 450 instructions fewer a triangle.
 
 ## Lessons for the skill
 

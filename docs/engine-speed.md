@@ -80,6 +80,7 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 18 | Trapezium code around the perspective mappers with local registers | 162 k triangles: old code on one side of the pipeline check, new on the other | app 3.7 KB smaller |
 | 19 | Mixer voice loop with its state in locals | 2 M random voices against the old code | 13-17 to 5-6 memory accesses a sample |
 | 20 | Start of the power-of-two triangle functions without the x87 stack | 1.18 M triangles, both ways each time | 446 instructions fewer a triangle |
+| 21 | The same for textures of any width and for untextured triangles | 327 k triangles, both ways each time | about 450 instructions fewer a triangle |
 
 ## The techniques
 
@@ -262,7 +263,7 @@ predict a frame rate.
 
 ## What is left
 
-- Builds 9 to 20 still need a frame-rate measurement on the badge. The
+- Builds 9 to 21 still need a frame-rate measurement on the badge. The
   heartbeat's `pipe:` line shows which core waits for the other. That
   decides what comes next.
 - If the game core limits the frame rate: the 8-bit to RGB565 conversion

@@ -33,6 +33,8 @@ endif()
 #  - square brackets only in pairs, for the same reason;
 #  - all on one line: some upstream files have DOS line ends;
 #  - one call for a file, with all its pairs.
+# A text that starts with ALL: may be found more than once (at least once),
+# and every place gets the new text.
 function(dr_patched_copy rel)
     if(CMAKE_BUILD_EARLY_EXPANSION)
         return()
@@ -55,12 +57,17 @@ function(dr_patched_copy rel)
         math(EXPR j "${i} + 1")
         list(GET pairs ${i} from)
         list(GET pairs ${j} to)
+        set(all FALSE)
+        if(from MATCHES "^ALL:")
+            set(all TRUE)
+            string(SUBSTRING "${from}" 4 -1 from)
+        endif()
         string(FIND "${text}" "${from}" at)
         if(at EQUAL -1)
             message(FATAL_ERROR "${rel} changed upstream: \"${from}\" is gone. Check the patch in ${CMAKE_CURRENT_LIST_FILE}")
         endif()
         string(FIND "${text}" "${from}" rat REVERSE)
-        if(NOT rat EQUAL at)
+        if(NOT all AND NOT rat EQUAL at)
             message(FATAL_ERROR "${rel}: \"${from}\" is there more than once. Make the text longer.")
         endif()
         string(REPLACE "${from}" "${to}" text "${text}")
@@ -157,7 +164,17 @@ dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2ulb.c
     "void BR_ASM_CALL TriangleRender_ZTB_I8_D16_POW2(" "#include \"dr_p2_addr.h\"\nvoid BR_ASM_CALL TriangleRender_ZTB_I8_D16_POW2("
     "intptr_t cb = 0" "DR_P2_BEGIN\n\tintptr_t cb = 0"
     "FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n\tDR_P2_END")
-foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c zb8p2ulb.c)
+# The same start in the triangle functions for textures of any width
+# (zb8awtm.c, three of them) and without a texture (zb8.c).
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8awtm.c
+    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\""
+    "ALL:FILD(WORK_COLOUR_BASE)" "DR_ADDR_OPEN(WORK_COLOUR_BASE, WORK_DEPTH_BASE)\n    FILD(WORK_COLOUR_BASE)"
+    "ALL:FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n    DR_ADDR_CLOSE")
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8.c
+    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\""
+    "// fild work.colour.base" "DR_ADDR_OPEN(0, 0)\n    // fild work.colour.base"
+    "ALL:FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n    DR_ADDR_CLOSE")
+foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c zb8p2ulb.c zb8awtm.c zb8.c)
     list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/${f})
     list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${f})
 endforeach()
@@ -185,7 +202,7 @@ endif()
 # the files that define the state they share.
 set(PG ${GEN}/lib/BRender-v1.3.2/drivers/pentprim)
 set(c1_draw ${PG}/fti8pizp.c ${PG}/zb8p2lit.c ${PG}/zb8p2unl.c
-    ${BR}/drivers/pentprim/zb8awtm.c ${BR}/drivers/pentprim/zb8.c ${BR}/drivers/pentprim/fti8_piz.c)
+    ${PG}/zb8awtm.c ${PG}/zb8.c ${BR}/drivers/pentprim/fti8_piz.c)
 set(c1_srcs ${c1_draw} ${PG}/fpsetup.c ${PG}/pfpsetup.c ${BR}/drivers/pentprim/work.c
     ${GEN}/lib/BRender-v1.3.2/x86emu/x86emu.c)
 dr_glob(br_vfb      ${BR}/drivers/virtual_fb)
