@@ -9,10 +9,13 @@
 //    race for a second or more;
 //  - the tracks are 44100 Hz stereo, the codec's own rate.
 //
-// The whole file goes into PSRAM; the audio task decodes a small piece for
-// each block it sends to the codec, and never waits for the SD card. The
-// decoder is upstream's own copy of stb_vorbis (lib/stb), built in
-// stb_vorbis_impl.c.
+// The whole file goes into PSRAM. The loader task also decodes: ahead of
+// the audio task, into a ring of 0.74 s, on whichever core is free, at a
+// priority below the drawing (port/dr_pipe.c), raised above it only when the
+// ring runs low. The audio task only copies from the ring. (Decoding in the
+// audio task took 12% of the drawing core, at a priority above the drawing,
+// while the game core waited for that drawing.) The decoder is upstream's
+// own copy of stb_vorbis (lib/stb), built in stb_vorbis_impl.c.
 
 #include "dr_cd.h"
 
@@ -48,10 +51,28 @@ static const char TAG[] = "dr-cd";
 // so in the log (stb_vorbis error 3, VORBIS_outofmem).
 #define ARENA_SIZE (384 * 1024)
 #define BUF_FRAMES 256
+// Decoded frames ahead of the audio task, a power of two.
+#define RING_FRAMES (32 * 1024)
+// The loader task's priority: below the drawing worker (2) while ahead.
+// The audio task raises it above the drawing when the ring is less than a
+// quarter full (a task that gets no time cannot raise its own); the loader
+// lowers it again past half full.
+#define PRIO_AHEAD 1
+#define PRIO_LOW   3
 
-static SemaphoreHandle_t lock;  // guards the decoder and the state below
-static stb_vorbis*       decoder;
-static uint32_t          step;  // track frames per codec frame, 16.16
+static SemaphoreHandle_t lock;     // guards the ring's reset and the state below
+static stb_vorbis*       decoder;  // the loader task's own
+static uint32_t          step;     // track frames per codec frame, 16.16
+
+// Single producer (the loader task), single consumer (the audio task, with
+// the lock). The counters run on; frame i is at ring[i % RING_FRAMES].
+static int16_t*        ring;
+static atomic_uint     ring_head, ring_tail;
+static atomic_bool     ring_eof;  // the decoder is at the track's end
+static atomic_bool     decoding;  // the loader task may decode
+static atomic_bool     boosted = true;  // the loader task is at PRIO_LOW
+unsigned long          dr_cd_underruns;   // audio blocks that found the ring empty
+unsigned long long     dr_cd_decode_us;   // the loader task's decoding time
 
 static int16_t  buf[BUF_FRAMES * 2];
 static int      buf_frames;
@@ -119,11 +140,12 @@ static bool read_file(const char* path, uint8_t** data, size_t* size) {
     return true;
 }
 
-// Takes the track away from the audio task, then frees its file.
+// Takes the track away from the audio task, then frees its file. Loader task.
 static void unload(void) {
     xSemaphoreTake(lock, portMAX_DELAY);
     decoder = NULL;
     atomic_store(&active, false);
+    atomic_store(&decoding, false);
     xSemaphoreGive(lock);
     if (file != NULL) {
         heap_caps_free(file);
@@ -147,9 +169,12 @@ static void load(int track) {
         atomic_store(&ended, true);
         return;
     }
+    if (ring == NULL) {
+        ring = heap_caps_malloc(RING_FRAMES * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     if (arena == NULL) {
         arena = heap_caps_malloc(ARENA_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (arena == NULL) {
+        if (arena == NULL || ring == NULL) {
             heap_caps_free(data);
             atomic_store(&ended, true);
             return;
@@ -176,18 +201,64 @@ static void load(int track) {
     pos        = 0;
     prev_l     = 0;
     prev_r     = 0;
+    atomic_store(&ring_head, 0);
+    atomic_store(&ring_tail, 0);
+    atomic_store(&ring_eof, false);
+    atomic_store(&decoding, true);
     atomic_store(&ended, false);
-    atomic_store(&active, true);
+    atomic_store(&active, true);  // the first pieces follow in a few ms
     xSemaphoreGive(lock);
     ESP_LOGI(TAG, "Track %d: %u bytes, %u Hz, %d channels, ready in %d ms", track, (unsigned)size, info.sample_rate,
              info.channels, (int)((esp_timer_get_time() - start_us) / 1000));
+}
+
+// One piece into the ring, if there is room. Returns false when there is
+// nothing to do now. Loader task.
+static bool decode_ahead(void) {
+    if (decoder == NULL || !atomic_load(&decoding) || atomic_load(&ring_eof)) {
+        return false;
+    }
+    const unsigned head = atomic_load_explicit(&ring_head, memory_order_relaxed);
+    const unsigned tail = atomic_load_explicit(&ring_tail, memory_order_acquire);
+    if (RING_FRAMES - (head - tail) < BUF_FRAMES) {
+        return false;  // full enough
+    }
+    // In one piece up to the ring's end.
+    unsigned room = RING_FRAMES - head % RING_FRAMES;
+    if (room > BUF_FRAMES) {
+        room = BUF_FRAMES;
+    }
+    int16_t*      out = &ring[2 * (head % RING_FRAMES)];
+    const int64_t t0  = esp_timer_get_time();
+    const int     got = stb_vorbis_get_samples_short_interleaved(decoder, 2, out, (int)room * 2);
+    dr_cd_decode_us += (unsigned long long)(esp_timer_get_time() - t0);
+    if (got <= 0) {
+        atomic_store(&ring_eof, true);
+    } else {
+        atomic_store_explicit(&ring_head, head + (unsigned)got, memory_order_release);
+    }
+    // Back below the drawing once well ahead.
+    const unsigned filled = head + (unsigned)(got > 0 ? got : 0) - tail;
+    if (filled >= RING_FRAMES / 2 && atomic_exchange(&boosted, false)) {
+        vTaskPrioritySet(NULL, PRIO_AHEAD);
+    }
+    return true;
 }
 
 static void loader_task(void* arg) {
     (void)arg;
     int track;
     for (;;) {
-        if (xQueueReceive(requests, &track, portMAX_DELAY) != pdTRUE) {
+        // Decode while there is room; look at the requests in between.
+        TickType_t wait = portMAX_DELAY;
+        if (decoder != NULL && atomic_load(&decoding) && !atomic_load(&ring_eof)) {
+            if (decode_ahead()) {
+                wait = 0;
+            } else {
+                wait = pdMS_TO_TICKS(10);  // the ring is full
+            }
+        }
+        if (xQueueReceive(requests, &track, wait) != pdTRUE) {
             continue;
         }
         // Only the newest request counts.
@@ -215,8 +286,8 @@ static bool init(void) {
     if (lock == NULL || requests == NULL) {
         return false;
     }
-    // The decoder set-up uses about 10 KB of stack.
-    return xTaskCreatePinnedToCore(loader_task, "dr-cd", 16384, NULL, 3, &loader, 1) == pdPASS;
+    // The decoder set-up uses about 10 KB of stack. Either core.
+    return xTaskCreatePinnedToCore(loader_task, "dr-cd", 16384, NULL, PRIO_LOW, &loader, tskNO_AFFINITY) == pdPASS;
 }
 
 bool dr_cd_play(int track) {
@@ -267,24 +338,38 @@ void dr_cd_shutdown(void) {
         return;
     }
     xSemaphoreTake(lock, portMAX_DELAY);
-    decoder = NULL;
+    atomic_store(&decoding, false);
     atomic_store(&active, false);
     xSemaphoreGive(lock);
 }
 
-// Audio task, with the lock.
-static bool refill(void) {
+// Audio task, with the lock: the next piece from the ring into buf. 1: there
+// is one; 0: the ring is empty for now (the loader is behind); -1: the
+// track ended.
+static int refill(void) {
+    const unsigned tail = atomic_load_explicit(&ring_tail, memory_order_relaxed);
+    const unsigned head = atomic_load_explicit(&ring_head, memory_order_acquire);
+    if (head == tail) {
+        return atomic_load(&ring_eof) ? -1 : 0;
+    }
     if (buf_frames > 0) {
         prev_l = buf[2 * (buf_frames - 1)];
         prev_r = buf[2 * (buf_frames - 1) + 1];
     }
-    const int got = stb_vorbis_get_samples_short_interleaved(decoder, 2, buf, BUF_FRAMES * 2);
-    if (got <= 0) {
-        buf_frames = 0;
-        return false;
+    unsigned n = head - tail;
+    if (n > BUF_FRAMES) {
+        n = BUF_FRAMES;
     }
-    buf_frames = got;
-    return true;
+    const unsigned at    = tail % RING_FRAMES;
+    unsigned       first = RING_FRAMES - at;
+    if (first > n) {
+        first = n;
+    }
+    memcpy(buf, &ring[2 * at], first * 2 * sizeof(int16_t));
+    memcpy(&buf[2 * first], ring, (n - first) * 2 * sizeof(int16_t));
+    atomic_store_explicit(&ring_tail, tail + n, memory_order_release);
+    buf_frames = (int)n;
+    return 1;
 }
 
 static int render(int32_t* out, int frames) {
@@ -292,11 +377,17 @@ static int render(int32_t* out, int frames) {
     for (int n = 0; n < frames; n++) {
         int i = (int)(pos >> 16);
         while (i >= buf_frames) {
-            pos -= (uint32_t)buf_frames << 16;
-            if (!refill()) {
-                atomic_store(&ended, true);
-                return n;
+            const int used = buf_frames;
+            const int r    = refill();
+            if (r <= 0) {
+                if (r < 0) {
+                    atomic_store(&ended, true);
+                } else {
+                    dr_cd_underruns++;
+                }
+                return n;  // pos stays: the same place next block
             }
+            pos -= (uint32_t)used << 16;
             i = (int)(pos >> 16);
         }
         const int l0 = i > 0 ? buf[2 * i - 2] : prev_l;
@@ -317,10 +408,15 @@ void dr_cd_mix(int32_t* out, int frames) {
     }
     int done = 0;
     xSemaphoreTake(lock, portMAX_DELAY);
-    if (decoder != NULL && !atomic_load(&ended)) {
+    if (atomic_load(&active) && !atomic_load(&ended)) {
         done = render(out, frames);
     }
     xSemaphoreGive(lock);
+    // The loader falls behind: above the drawing until it is ahead again.
+    if (atomic_load(&decoding) && !atomic_load(&ring_eof) &&
+        atomic_load(&ring_head) - atomic_load(&ring_tail) < RING_FRAMES / 4 && !atomic_exchange(&boosted, true)) {
+        vTaskPrioritySet(loader, PRIO_LOW);
+    }
     // A track that stops in the middle of a wave clicks: let it fade.
     for (int n = done; n < frames && (tail_l != 0 || tail_r != 0); n++) {
         tail_l = tail_l * 15 / 16;

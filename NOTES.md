@@ -247,6 +247,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    more than once. Host check: 327 k of these triangles, 0 differ (pow2
    still 0 in 1.5 M); negative control flagged all. Same block as build 20:
    about 450 instructions fewer a triangle.
+22. (not yet on the badge) CD music decoded ahead (port/dr_cd.c): the
+   loader task decodes into a 32 k-frame ring (0.74 s, PSRAM), no core
+   affinity, priority 1 (below the drawing worker, 2); the audio task
+   only copies from the ring, and raises the loader to 3 when the ring is
+   under a quarter full (a starved task cannot raise itself); the loader
+   drops back past half full. Heartbeat "audio:" line adds decoding ms a
+   second and music underruns (a few at each track start are expected).
+   Badge-only code: no PC check.
 
 ## Lessons for the skill
 

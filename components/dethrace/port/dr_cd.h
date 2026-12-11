@@ -29,6 +29,11 @@ void dr_cd_shutdown(void);
 // Adds the music to the output. Audio task.
 void dr_cd_mix(int32_t* out, int frames);
 
+// For the heartbeat: audio blocks that found no decoded music, and the
+// time spent decoding it.
+extern unsigned long      dr_cd_underruns;
+extern unsigned long long dr_cd_decode_us;
+
 #ifdef __cplusplus
 }
 #endif

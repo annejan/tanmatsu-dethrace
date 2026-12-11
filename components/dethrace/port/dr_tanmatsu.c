@@ -19,6 +19,7 @@
 #include "bsp/device.h"
 #include "bsp/power.h"
 #include "dr_audio.h"
+#include "dr_cd.h"
 #include "dr_input.h"
 #include "dr_platform.h"
 #include "dr_sdcache.h"
@@ -153,11 +154,16 @@ static void heartbeat_task(void* arg) {
                      (dr_pipe_busy_us - last_busy) / 1000.0f / frames.frames);
         }
         // The audio task, on core 1 at a higher priority than the drawing.
-        static unsigned long long last_mix, last_music;
-        ESP_LOGI(TAG, "audio: mixing %.1f ms, music %.1f ms a second", (dr_audio_mix_us - last_mix) / 1000.0f / secs,
-                 (dr_audio_music_us - last_music) / 1000.0f / secs);
-        last_mix     = dr_audio_mix_us;
-        last_music   = dr_audio_music_us;
+        // The music's decoding, on the loader task (port/dr_cd.c).
+        static unsigned long long last_mix, last_music, last_decode;
+        static unsigned long      last_underruns;
+        ESP_LOGI(TAG, "audio: mixing %.1f ms, music %.1f ms, decoding %.1f ms a second; %lu music underruns",
+                 (dr_audio_mix_us - last_mix) / 1000.0f / secs, (dr_audio_music_us - last_music) / 1000.0f / secs,
+                 (dr_cd_decode_us - last_decode) / 1000.0f / secs, dr_cd_underruns - last_underruns);
+        last_mix       = dr_audio_mix_us;
+        last_music     = dr_audio_music_us;
+        last_decode    = dr_cd_decode_us;
+        last_underruns = dr_cd_underruns;
         last_piped   = dr_pipe_piped;
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;
