@@ -345,6 +345,21 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    the limit inside the scene; between scenes (game logic, HUD) core 1
    idles. Next: overlap the two (core 0 helps draw while it waits, or the
    next frame's logic runs while core 1 finishes).
+32. (not yet on the badge) The game core helps draw while it waits
+   (port/dr_pipe.c help_one()): it draws a queued triangle, with the
+   original functions, when the triangle's screen box (vertices, 2 pixels
+   of margin) overlaps no job before it that is not drawn yet. The second
+   core skips jobs the game took (a claim flag per job, in internal RAM),
+   and a later job that overlaps the one the game draws waits for it.
+   Not past a call job (fog: touches everything). The game's own set-up
+   globals are saved and restored around its wait. Heartbeat "pipe:"
+   counts the triangles core 0 drew.
+   PC check (DR_HELP_CHECK, no thread): at each wait the batch is drawn in
+   order and again with help at random, the buffers compared: 43750
+   batches, 2.06 M triangles drawn early, 0 differ; every 37th triangle's
+   changed pixels all in its box (66163, 0 outside). Negative controls:
+   no overlap test, 128 batches differ; boxes 2 pixels too small, 24225
+   triangles outside their box.
 
 ## Lessons for the skill
 

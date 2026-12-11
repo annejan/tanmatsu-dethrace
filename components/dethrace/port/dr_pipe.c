@@ -162,13 +162,22 @@ typedef void (*dr_tri_fn)(brp_block*, brp_vertex*, brp_vertex*, brp_vertex*);
 typedef void dr_call_fn(void* a, void* b, void* c, void* d);
 
 typedef struct {
-    dr_tri_fn   fn;  // the c1_ copy
+    dr_tri_fn   fn;    // the c1_ copy
+    dr_tri_fn   orig;  // the original, for the game task when it helps
     brp_block*  block;
     dr_call_fn* call;  // instead of a triangle: call(arg[0..3]) (queue_call())
     void*       arg[4];
     brp_vertex  v[3];
     dr_state    state;
+    // The pixels it may touch, with a margin, in its colour buffer (and
+    // the same in its depth buffer): see overlap().
+    const void* cbase;
+    const void* zbase;
+    int32_t     stride, x0, y0, x1, y1;
 } dr_job;
+
+enum { JOB_QUEUED, JOB_WORKER, JOB_GAME, JOB_DONE };
+static int overlap(const dr_job* a, const dr_job* b);
 
 // What dr_pipe_render() knows about a block, kept in its _reserved0.
 enum { MODE_UNKNOWN, MODE_PIPE, MODE_DIRECT };
@@ -179,8 +188,18 @@ typedef struct {
 } dr_block_info;
 
 static dr_job*     jobs;
+// Who draws each job: JOB_QUEUED, then JOB_WORKER or JOB_GAME, then
+// JOB_DONE. In internal RAM, not with the jobs in PSRAM: atomic
+// instructions on PSRAM are not to be relied on.
+static atomic_int  job_st[DR_PIPE_JOBS];
+#define ST(job) job_st[(job) - jobs]
 static atomic_uint head;  // next job to fill (game task)
-static atomic_uint tail;  // next job to draw (second core)
+// Every job before tail is drawn. The second core draws the jobs in order
+// from wnext (its next), skipping those the game task took (help_one()).
+static atomic_uint tail;
+static atomic_uint wnext;
+// 1 + the job the game task draws, 0 for none (help_one()).
+static atomic_uint game_job;
 // Set by the second core before it sleeps, and checked again after: with
 // the game task's store to head and load of this flag (all sequentially
 // consistent), one of the two always sees the other, so no wake-up is lost.
@@ -194,6 +213,9 @@ static dr_job*  capturing;
 static jmp_buf  capture_jmp;
 static brp_vertex* capture_v[3];
 static dr_job* volatile drawing;
+// The job the game task draws while it waits (help_one()): its set-up
+// loads the job's state instead of running.
+static dr_job* helping;
 
 unsigned long dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 // Microseconds the game task waited for the second core, and the second
@@ -234,6 +256,10 @@ static void retarget(dr_job* job, brp_vertex* const orig[3]) {
 #define DR_PIPE_SETUP(name)                                                     \
     void __real_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2);         \
     void __wrap_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2) {        \
+        if (helping != NULL) {                                                  \
+            DR_STATE_LOAD(&helping->state, );                                   \
+            return;                                                             \
+        }                                                                       \
         __real_##name(v0, v1, v2);                                              \
         if (capturing != NULL) {                                                \
             DR_STATE_SAVE(&capturing->state, );                                 \
@@ -276,6 +302,88 @@ static void draw_job(dr_job* job) {
     job->fn(job->block, &job->v[0], &job->v[1], &job->v[2]);
 }
 
+// Moves tail past the jobs drawn, by either side (not past wnext: the
+// slots from there on are the second core's to look at).
+__attribute__((unused)) static void advance_tail(void) {
+    for (;;) {
+        unsigned t = atomic_load(&tail);
+        if (t == atomic_load(&wnext) || atomic_load(&job_st[t % DR_PIPE_JOBS]) != JOB_DONE) {
+            return;
+        }
+        atomic_compare_exchange_weak(&tail, &t, t + 1);
+    }
+}
+
+// The second core: the job at wnext, unless the game task took it. A job
+// after one the game task draws, and touching the same pixels, waits for
+// it. (The game task says which job before it takes one, so when this core
+// has passed a job the game took, it sees game_job.)
+__attribute__((unused)) static void worker_step(unsigned k) {
+    dr_job* job    = &jobs[k % DR_PIPE_JOBS];
+    int     expect = JOB_QUEUED;
+    if (atomic_compare_exchange_strong(&ST(job), &expect, JOB_WORKER)) {
+        unsigned g;
+        while ((g = atomic_load(&game_job)) != 0 && (int)(k - (g - 1)) > 0 &&
+               overlap(&jobs[(g - 1) % DR_PIPE_JOBS], job)) {
+        }
+        draw_job(job);
+        atomic_store(&ST(job), JOB_DONE);
+    }
+    atomic_store(&wnext, k + 1);
+    advance_tail();
+}
+
+// The game task, while it waits: draws one queued triangle that touches no
+// pixel of a job before it that is not drawn yet, with the original
+// functions and its own globals (the caller saves and restores them).
+// Looks at the first HELP_LOOK jobs after the one the second core is at.
+// Returns 0 if it found none.
+#ifndef HELP_LOOK
+#define HELP_LOOK 24
+#endif
+unsigned long dr_pipe_helped;
+__attribute__((unused)) static int help_one(void) {
+    const unsigned t = atomic_load(&tail);
+    const unsigned w = atomic_load(&wnext);
+    const unsigned h = atomic_load(&head);
+    int            n = 0;
+    for (unsigned j = w + 1; (int)(h - j) > 0 && n < HELP_LOOK; j++, n++) {
+        dr_job* c = &jobs[j % DR_PIPE_JOBS];
+        if (c->call != NULL) {
+            return 0;  // calls touch everything: nothing after one
+        }
+        if (atomic_load(&ST(c)) != JOB_QUEUED) {
+            continue;
+        }
+        int clear = 1;
+        for (unsigned i = t; i != j; i++) {
+            const dr_job* p = &jobs[i % DR_PIPE_JOBS];
+            if (atomic_load(&ST(p)) != JOB_DONE && overlap(p, c)) {
+                clear = 0;
+                break;
+            }
+        }
+        if (!clear) {
+            continue;
+        }
+        atomic_store(&game_job, j + 1);
+        int expect = JOB_QUEUED;
+        if (!atomic_compare_exchange_strong(&ST(c), &expect, JOB_GAME)) {
+            atomic_store(&game_job, 0);
+            continue;
+        }
+        helping = c;
+        c->orig(c->block, &c->v[0], &c->v[1], &c->v[2]);
+        helping = NULL;
+        atomic_store(&ST(c), JOB_DONE);
+        atomic_store(&game_job, 0);
+        advance_tail();
+        dr_pipe_helped++;
+        return 1;
+    }
+    return 0;
+}
+
 #ifdef ESP_PLATFORM
 #include "tpk_profiler.h"
 bool                dr_pipe_profile_worker;  // set by port/dr_tanmatsu.c
@@ -293,10 +401,10 @@ static void worker(void* arg) {
     (void)arg;
     int64_t woke = esp_timer_get_time();
     for (;;) {
-        unsigned t = atomic_load_explicit(&tail, memory_order_relaxed);
-        if (t == atomic_load(&head)) {
+        unsigned k = atomic_load(&wnext);
+        if (k == atomic_load(&head)) {
             atomic_store(&sleeping, 1);
-            if (t == atomic_load(&head)) {
+            if (k == atomic_load(&head)) {
                 dr_pipe_busy_us += esp_timer_get_time() - woke;
                 ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
                 woke = esp_timer_get_time();
@@ -304,10 +412,9 @@ static void worker(void* arg) {
             atomic_store(&sleeping, 0);
             continue;
         }
-        draw_job(&jobs[t % DR_PIPE_JOBS]);
-        atomic_store(&tail, t + 1);
-        if (atomic_load(&game_waits) && (int)(t + 1 - atomic_load(&game_waits_for)) >= 0) {
-            xSemaphoreGive(done);
+        worker_step(k);
+        if (atomic_load(&game_waits)) {
+            xSemaphoreGive(done);  // it may find a job to help with now
         }
     }
 }
@@ -325,8 +432,23 @@ static void wait_for(unsigned until) {
     }
     atomic_store(&game_waits_for, until);
     atomic_store(&game_waits, 1);
+    static dr_state saved;
+    int             helped = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
+        if (!helped) {
+            DR_STATE_SAVE(&saved, );
+        }
+        if (help_one()) {
+            helped = 1;
+            continue;
+        }
+        if (!helped) {
+            helped = -1;  // saved, nothing drawn
+        }
         xSemaphoreTake(done, 1);  // a tick at most, should a give be missed
+    }
+    if (helped != 0) {
+        DR_STATE_LOAD(&saved, );
     }
     atomic_store(&game_waits, 0);
     xSemaphoreTake(done, 0);  // a late give: not for the next wait
@@ -352,6 +474,133 @@ static int start_worker(void) {
     }
     return 1;
 }
+#elif defined(DR_HELP_CHECK)
+// Host test of help_one(): no second thread. At each wait, the queued jobs
+// are drawn twice from the same buffers: in order, and with the game
+// task's help at random (its triangles drawn early, out of order). The
+// buffers must come out the same.
+static unsigned long hc_segments, hc_skipped, hc_differ, hc_boxed, hc_outside;
+static uint8_t *     hc_snap_c, *hc_snap_z, *hc_ref_c, *hc_ref_z;
+
+static void hc_report(void) {
+    fprintf(stderr, "help check: %lu batches compared, %lu skipped, %lu differ; %lu triangles drawn early\n",
+            hc_segments, hc_skipped, hc_differ, dr_pipe_helped);
+    fprintf(stderr, "help check: %lu triangles' boxes checked, %lu changed a pixel outside theirs\n", hc_boxed,
+            hc_outside);
+}
+
+static void wake_worker(void) {
+}
+
+static int64_t now_us(void) {
+    return 0;
+}
+
+static int start_worker(void) {
+    jobs = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
+    hc_snap_c = malloc(1 << 22);
+    hc_snap_z = malloc(1 << 22);
+    hc_ref_c  = malloc(1 << 22);
+    hc_ref_z  = malloc(1 << 22);
+    atexit(hc_report);
+    return jobs != NULL;
+}
+
+static void wait_for(unsigned until) {
+    (void)until;
+    const unsigned t = atomic_load(&tail), h = atomic_load(&head);
+    if (t == h) {
+        return;
+    }
+    static dr_state saved;
+    DR_STATE_SAVE(&saved, );
+    // The buffers: those of the first triangle; every triangle must use them.
+    const dr_job* first = NULL;
+    int           same  = 1;
+    for (unsigned i = t; i != h; i++) {
+        const dr_job* j = &jobs[i % DR_PIPE_JOBS];
+        if (j->call != NULL) {
+            continue;
+        }
+        if (first == NULL) {
+            first = j;
+        } else if (j->cbase != first->cbase || j->zbase != first->zbase || j->stride != first->stride) {
+            same = 0;
+        }
+    }
+    size_t sc = 0, sz = 0;
+    if (first != NULL) {
+        sc = (size_t)first->state.work.colour.stride_b * first->state.work.colour.height;
+        sz = (size_t)first->state.work.depth.stride_b * first->state.work.depth.height;
+    }
+    if (first == NULL || !same || sc > (1u << 22) || sz > (1u << 22)) {
+        hc_skipped++;
+        for (unsigned i = t; i != h; i++) {
+            draw_job(&jobs[i % DR_PIPE_JOBS]);
+            atomic_store(&job_st[i % DR_PIPE_JOBS], JOB_DONE);
+        }
+        atomic_store(&wnext, h);
+        atomic_store(&tail, h);
+        DR_STATE_LOAD(&saved, );
+        return;
+    }
+    uint8_t* c = (uint8_t*)first->state.work.colour.base;
+    uint8_t* z = (uint8_t*)first->state.work.depth.base;
+    memcpy(hc_snap_c, c, sc);
+    memcpy(hc_snap_z, z, sz);
+    for (unsigned i = t; i != h; i++) {
+        dr_job* j = &jobs[i % DR_PIPE_JOBS];
+        if (j->call != NULL || i % 37 != 0) {
+            draw_job(j);
+            continue;
+        }
+        // Every pixel this triangle changes must be in its box.
+        memcpy(hc_ref_c, c, sc);
+        memcpy(hc_ref_z, z, sz);
+        draw_job(j);
+        hc_boxed++;
+        const int32_t rows = (int32_t)first->state.work.colour.height;
+        const int32_t sbc = first->state.work.colour.stride_b, sbz = first->state.work.depth.stride_b;
+        int           out = 0;
+        for (int32_t y = 0; y < rows && !out; y++) {
+            for (int32_t x = 0; x < sbc && !out; x++) {
+                const int inside = y >= j->y0 && y <= j->y1 && x >= j->x0 && x <= j->x1;
+                if (!inside && (c[y * sbc + x] != hc_ref_c[y * sbc + x] ||
+                                memcmp(&z[y * sbz + 2 * x], &hc_ref_z[y * sbz + 2 * x], 2) != 0)) {
+                    out = 1;
+                }
+            }
+        }
+        if (out && hc_outside++ < 10) {
+            fprintf(stderr, "help check: triangle outside its box %d,%d-%d,%d\n", j->x0, j->y0, j->x1, j->y1);
+        }
+    }
+    memcpy(hc_ref_c, c, sc);
+    memcpy(hc_ref_z, z, sz);
+    memcpy(c, hc_snap_c, sc);
+    memcpy(z, hc_snap_z, sz);
+    static unsigned rnd = 12345;
+    while (atomic_load(&tail) != h) {
+        rnd = rnd * 1103515245u + 12345u;
+        const unsigned w = atomic_load(&wnext);
+        if (((rnd >> 16) % 4 != 0 && help_one()) || w == h) {
+            if (w == h) {
+                advance_tail();
+            }
+            continue;
+        }
+        worker_step(w);
+    }
+    hc_segments++;
+    if (memcmp(hc_ref_c, c, sc) != 0 || memcmp(hc_ref_z, z, sz) != 0) {
+        if (hc_differ++ < 10) {
+            fprintf(stderr, "help check: batch of %u jobs differs\n", h - t);
+        }
+        memcpy(c, hc_ref_c, sc);
+        memcpy(z, hc_ref_z, sz);
+    }
+    DR_STATE_LOAD(&saved, );
+}
 #elif !defined(DR_PIPE_CHECK)
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  wake = PTHREAD_COND_INITIALIZER;
@@ -359,19 +608,18 @@ static pthread_cond_t  wake = PTHREAD_COND_INITIALIZER;
 static void* worker(void* arg) {
     (void)arg;
     for (;;) {
-        unsigned t = atomic_load_explicit(&tail, memory_order_relaxed);
-        if (t == atomic_load(&head)) {
+        unsigned k = atomic_load(&wnext);
+        if (k == atomic_load(&head)) {
             pthread_mutex_lock(&lock);
             atomic_store(&sleeping, 1);
-            while (t == atomic_load(&head)) {
+            while (k == atomic_load(&head)) {
                 pthread_cond_wait(&wake, &lock);
             }
             atomic_store(&sleeping, 0);
             pthread_mutex_unlock(&lock);
             continue;
         }
-        draw_job(&jobs[t % DR_PIPE_JOBS]);
-        atomic_store_explicit(&tail, t + 1, memory_order_release);
+        worker_step(k);
     }
     return NULL;
 }
@@ -387,8 +635,19 @@ static void wait_a_little(void) {
 }
 
 static void wait_for(unsigned until) {
-    while ((int)(atomic_load_explicit(&tail, memory_order_acquire) - until) < 0) {
-        wait_a_little();
+    static dr_state saved;
+    int             saved_it = 0;
+    while ((int)(atomic_load(&tail) - until) < 0) {
+        if (!saved_it) {
+            DR_STATE_SAVE(&saved, );
+            saved_it = 1;
+        }
+        if (!help_one()) {
+            wait_a_little();
+        }
+    }
+    if (saved_it) {
+        DR_STATE_LOAD(&saved, );
     }
 }
 
@@ -452,6 +711,7 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
     job->arg[1] = b;
     job->arg[2] = c;
     job->arg[3] = d;
+    atomic_store(&ST(job), JOB_QUEUED);
     dr_pipe_calls++;
     atomic_store(&head, h + 1);
     if (atomic_load(&sleeping)) {
@@ -509,6 +769,37 @@ static int buffers(void) {
 }
 #endif
 
+// The rectangle of pixels a triangle may touch: its vertices' screen
+// coordinates (pixels from the buffer's 0,0, work.h) with 2 pixels of
+// margin for the rasterisers' rounding.
+static void set_box(dr_job* job) {
+    float x0 = job->v[0].comp_f[C_SX], x1 = x0, y0 = job->v[0].comp_f[C_SY], y1 = y0;
+    for (int i = 1; i < 3; i++) {
+        const float x = job->v[i].comp_f[C_SX], y = job->v[i].comp_f[C_SY];
+        x0 = x < x0 ? x : x0;
+        x1 = x > x1 ? x : x1;
+        y0 = y < y0 ? y : y0;
+        y1 = y > y1 ? y : y1;
+    }
+    job->cbase  = job->state.work.colour.base;
+    job->zbase  = job->state.work.depth.base;
+    job->stride = job->state.work.colour.stride_b;
+    job->x0     = (int32_t)x0 - 2;
+    job->x1     = (int32_t)x1 + 2;
+    job->y0     = (int32_t)y0 - 2;
+    job->y1     = (int32_t)y1 + 2;
+}
+
+// Whether two jobs may touch the same pixel, in either buffer: calls touch
+// everything, and so do triangles in other buffers, to be safe.
+static int overlap(const dr_job* a, const dr_job* b) {
+    if (a->call != NULL || b->call != NULL || a->cbase != b->cbase || a->zbase != b->zbase ||
+        a->stride != b->stride) {
+        return 1;
+    }
+    return a->x0 <= b->x1 && b->x0 <= a->x1 && a->y0 <= b->y1 && b->y0 <= a->y1;
+}
+
 // Fills a job by running the original up to the end of its set-up. Returns
 // 0 if the original drew the triangle itself instead (no wrapped set-up).
 static int capture(dr_block_info* info, brp_block* block, brp_vertex* v0, brp_vertex* v1, brp_vertex* v2,
@@ -530,6 +821,8 @@ static int capture(dr_block_info* info, brp_block* block, brp_vertex* v0, brp_ve
     memcpy(&job->v[1], v1, sizeof(brp_vertex));
     memcpy(&job->v[2], v2, sizeof(brp_vertex));
     retarget(job, capture_v);
+    job->orig = (dr_tri_fn)info->orig;
+    set_box(job);
     return 1;
 }
 
@@ -562,6 +855,7 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
     }
     info->mode = MODE_PIPE;
     dr_pipe_piped++;
+    atomic_store(&ST(job), JOB_QUEUED);
     atomic_store(&head, h + 1);
     if (atomic_load(&sleeping)) {
         wake_worker();
