@@ -163,6 +163,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    is the harness's own option (harness.c). The PC tests ran at 640x480
    all along (scratch xdg/dethrace/dethrace.ini), so the engine side is
    tested; the badge speed at 640x480 is not.
+14. (not yet on the badge) ARBITRARY_SETUP native, by hand
+   (port/dr_arbitrary_native.h): the set-up of textures whose width is not
+   a power of two. rv32sim on the badge ELF: ZT_ARBITRARY 2400 -> 1073
+   instructions, ZTI_ARBITRARY 3135 -> 1462; all 6014 recorded arbitrary
+   set-ups and 8703 mixed ones bit-identical to build 11; the mixed sample
+   8.60 M -> 7.74 M instructions. PC: pipe check 172 k compared, 0 differ,
+   0 slow adds.
 
 ## Lessons for the skill
 

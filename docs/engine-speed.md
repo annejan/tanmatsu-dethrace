@@ -59,8 +59,8 @@ build 2) showed:
 
 ## The steps
 
-"Badge" is the frame rate measured on the badge. Builds 9 to 11 are not
-yet measured on the badge.
+"Badge" is the frame rate measured on the badge. Builds 9 to 14 are not
+yet measured on the badge. Builds 12 and 13 were not about speed.
 
 | Build | Change | How it was proved unchanged | Effect |
 |---|---|---|---|
@@ -73,6 +73,7 @@ yet measured on the badge.
 | 9 | `-fno-math-errno`, small caches, `memset` clear, fog pass with locals | fog: 2933 frames; mapper: 15.7 M scan lines | in the profile: token cache 2%, clear 2%, fog 4% |
 | 10 | Triangles drawn on the second core | 186 k triangles compared | not yet measured |
 | 11 | Native triangle set-up (generated) | 8703 set-ups compared in the simulator; 185 k triangles on the PC | set-up instructions 1.49 M to 0.43 M |
+| 14 | Native set-up for textures of any width (by hand) | 6014 set-ups compared in the simulator; 172 k triangles on the PC | 2400 to 1073 instructions a set-up |
 
 ## The techniques
 
@@ -180,7 +181,9 @@ that is not a constant, an add of a marked slot to a value it cannot
 classify, and a call to a function that uses the global registers. Then
 the original function stays in use. An early version of the script
 accepted two such cases (`MULTIPLY_UP_PARAM_VALUES` and the calls in
-`ARBITRARY_SETUP`); the checks were added for them.
+`ARBITRARY_SETUP`); the checks were added for them. `ARBITRARY_SETUP` was then written
+by hand (`port/dr_arbitrary_native.h`) with the same store helpers, and
+checked the same way.
 
 Before this step, make every emulation helper `always_inline`, and give
 the cold path its values, not a pointer to the slot. One helper that is not
@@ -232,8 +235,6 @@ predict a frame rate.
 
 ## What is left
 
-- The set-up for triangles of arbitrary width (`ARBITRARY_SETUP` and its
-  helpers) is still emulated: about 2650 instructions, 7% of the set-ups.
 - `BrMatrix34Inverse` uses software double (2.7% of a race). It feeds the
   physics, so a change in its precision changes the game.
-- Builds 9, 10 and 11 still need a frame-rate measurement on the badge.
+- Builds 9 to 14 still need a frame-rate measurement on the badge.
