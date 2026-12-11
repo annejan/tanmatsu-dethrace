@@ -330,6 +330,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
 30. (not yet on the badge) Heartbeat "waits:" line: core 0's wait split
    into queue full, dr_pipe_sync() and render call end, and its time
    inside render calls a frame.
+   Badge: core 0 waits 14-20 ms a frame, of which 13-15 ms in
+   dr_pipe_sync(), 0-2 ms queue full, 1-3 ms render call end; 29-47 ms
+   inside render calls. Race 15-22 fps.
+31. (not yet on the badge) No wait in DoHorizon(): it only adds the sky
+   model to the scene (BrZbSceneRenderAdd), it draws nothing itself. Its
+   sync, from build 23 ("the others from reading"), was the first in the
+   scene, so it waited for all the scene's triangles. PC detector without
+   it: 0 exact faults.
 
 ## Lessons for the skill
 

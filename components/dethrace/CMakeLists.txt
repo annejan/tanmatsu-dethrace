@@ -257,10 +257,9 @@ dr_glob(dr_common ${D}/src/DETHRACE/common)
 dr_patched_copy(src/DETHRACE/pc-all/allsys.c
     "lba = 15000000" "lba = DR_REPLAY_BYTES")
 # The fog pass with locals: port/dr_depth.h.
+# DoHorizon() needs no wait: it adds the sky model to the scene and draws
+# nothing itself (it waited from build 23 to 30: 14 ms a frame).
 dr_patched_copy(src/DETHRACE/common/depth.c
-    "#include \"depth.h\"" "#include \"depth.h\"\n#include \"dr_pipe_sync.h\""
-    "void DoHorizon(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {"
-    "void DoHorizon(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {\n    DR_PIPE_SYNC"
     "void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {"
     "#include \"dr_depth.h\"\nvoid DoDepthByShadeTable_upstream(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {")
 # The game's own drawing inside a scene waits for the second core:
