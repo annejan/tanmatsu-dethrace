@@ -360,6 +360,10 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    changed pixels all in its box (66163, 0 outside). Negative controls:
    no overlap test, 128 batches differ; boxes 2 pixels too small, 24225
    triangles outside their box.
+   Badge: "looked great", no flicker or broken triangles, cockpit view
+   too; "might have felt a tiny bit faster . . release material". Core 0
+   drew 2-10% of the triangles (600-4200 per 4 s); it waited 12-22 ms a
+   frame (build 31: 12-29); race 10-20 fps.
 
 ## Lessons for the skill
 
