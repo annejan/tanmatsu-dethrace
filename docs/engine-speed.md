@@ -260,6 +260,18 @@ predict a frame rate.
 
 ## What is left
 
-- `BrMatrix34Inverse` uses software double (2.7% of a race). It feeds the
-  physics, so a change in its precision changes the game.
-- Builds 9 to 14 still need a frame-rate measurement on the badge.
+- Builds 9 to 18 still need a frame-rate measurement on the badge. The
+  heartbeat's `pipe:` line shows which core waits for the other. That
+  decides what comes next.
+- If the game core limits the frame rate: the 8-bit to RGB565 conversion
+  of each picture (1.9 ms a frame at 320x200, about five times that at
+  640x480) could run on the second core, which is idle at that moment.
+  It needs a copy of the 8-bit picture, because the game draws the next
+  frame into the same buffer. `MungePedestrians` (1.9%) is not double
+  arithmetic (GCC already uses float there). It is probably cache misses
+  over the pedestrian array.
+- If the second core limits the frame rate: the per-triangle functions
+  (`TriangleRender_*`, about 2.5%) still use global registers.
+- `BrMatrix34Inverse` uses software double (1% of a race). It feeds the
+  physics, so a change in its precision would change the game. A faster
+  version must give the same bits.
