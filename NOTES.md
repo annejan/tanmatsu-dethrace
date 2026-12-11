@@ -293,6 +293,10 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    drawn (PC: 835 of 2932 frames). tools/pipe_trap.py also counts the
    waits by caller: per frame RenderShadows 1.8 (a scene per car shadow),
    the scene's end 1, sparks 0.25, smoke 0.3.
+   Not done: holding the shadow scenes open into the main scene. Between
+   them RenderShadows swaps shade table pixel pointers
+   (gSaved_shade_tables) and calls BrMaterialUpdate, which queued shadow
+   triangles may still use; under 1 ms a frame to gain.
 
 ## Lessons for the skill
 
