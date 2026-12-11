@@ -20,6 +20,7 @@ path = [
     "esp_idf_project_configuration.json",
     "README.md",
     "NOTES.md",
+    "docs/**",
     "REUSE.toml",
     ".gitmodules",
     ".gitignore",

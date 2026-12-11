@@ -129,8 +129,14 @@ without these.
     (`port/dr_x87_local.h`, `tools/gen_zpt_native.py`).
   - The perspective texture mapper is split into 20 copies, one for each
     direction and blend mode (`port/dr_zpt.h`).
-  Each change was checked on a PC: both versions draw every scan line of a
-  race, and the result must be the same.
+  - The triangle set-up is translated to native C at build time
+    (`tools/gen_setup_native.py`).
+  - The second core draws the triangles while the first core sets up the
+    next ones (`port/dr_pipe.c`).
+  Each change after the `float` stack was checked on a PC: the old and the
+  new code run on the same input, and the result must be the same, bit for
+  bit. [docs/engine-speed.md](docs/engine-speed.md) tells how, for use in
+  other ports.
 - `NOTES.md` has the decisions, the list of builds with what each changed,
   and what was measured.
 
