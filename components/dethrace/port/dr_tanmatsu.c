@@ -166,6 +166,45 @@ static void heartbeat_task(void* arg) {
         last_music     = dr_audio_music_us;
         last_decode    = dr_cd_decode_us;
         last_underruns = dr_cd_underruns;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        // Each task's share of one core since the last line, those above 2%:
+        // who runs instead of the drawing worker.
+        {
+            enum { MAX_TASKS = 40 };
+            static TaskStatus_t now_tasks[MAX_TASKS];
+            static TaskHandle_t prev_task[MAX_TASKS];
+            static uint32_t     prev_time[MAX_TASKS];
+            static int          prev_n;
+            uint32_t            total;
+            const int           n = (int)uxTaskGetSystemState(now_tasks, MAX_TASKS, &total);
+            static uint32_t     prev_total;
+            const uint32_t      span = total - prev_total;  // microseconds, both cores' clock
+            char                line[256];
+            int                 len = 0;
+            for (int i = 0; i < n && span > 0; i++) {
+                uint32_t before = now_tasks[i].ulRunTimeCounter;  // new task: all of it
+                for (int j = 0; j < prev_n; j++) {
+                    if (prev_task[j] == now_tasks[i].xHandle) {
+                        before = prev_time[j];
+                        break;
+                    }
+                }
+                const uint32_t ran = now_tasks[i].ulRunTimeCounter - before;
+                if (ran * 50ull > span && len < (int)sizeof(line) - 24) {
+                    len += snprintf(line + len, sizeof(line) - len, " %s %u%%", now_tasks[i].pcTaskName,
+                                    (unsigned)(ran * 100ull / span));
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                prev_task[i] = now_tasks[i].xHandle;
+                prev_time[i] = now_tasks[i].ulRunTimeCounter;
+            }
+            prev_n     = n;
+            prev_total = total;
+            line[len]  = 0;
+            ESP_LOGI(TAG, "tasks (%% of one core):%s", line);
+        }
+#endif
         last_piped   = dr_pipe_piped;
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;

@@ -315,6 +315,12 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    game waits for), instead of a busy wait: the music decoder, which can
    run on either core, now gets core 0 while the game waits. The audio
    task moves to core 0 (CONFIG_TPK_AUDIO_TASK_CORE=0, priority 10).
+   Badge: music smooth, 0 underruns, "same I guess"; race 15-20 fps, core
+   0 waited 13-19 ms a frame. Core 1 profile unchanged: worker idle 52%,
+   23% ready at the end of a critical section, drawing the rest.
+29. (not yet on the badge) Heartbeat "tasks:" line, every task above 2%
+   of a core over the last 4 s (CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS,
+   debug build only): who runs on core 1 instead of the worker.
 
 ## Lessons for the skill
 
