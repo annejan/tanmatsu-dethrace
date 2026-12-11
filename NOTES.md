@@ -338,6 +338,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    sync, from build 23 ("the others from reading"), was the first in the
    scene, so it waited for all the scene's triangles. PC detector without
    it: 0 exact faults.
+   Badge, two races (outside and cockpit view): no crash; core 0 still
+   waits 12-29 ms a frame, now at the scene end, at the spark/smoke syncs
+   and (cockpit, 40-60 k triangles per 4 s) with the queue full 7-20 ms.
+   Same 9-19 fps: the wait moved, it did not go. Core 1's drawing is
+   the limit inside the scene; between scenes (game logic, HUD) core 1
+   idles. Next: overlap the two (core 0 helps draw while it waits, or the
+   next frame's logic runs while core 1 finishes).
 
 ## Lessons for the skill
 
