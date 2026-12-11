@@ -263,6 +263,7 @@ set(port_srcs
     ${P}/dr_platform.c
     ${P}/dr_input.c
     ${P}/dr_pad.c
+    ${P}/dr_sqrt.c
     ${P}/dr_os.c
     ${P}/dr_audio.c
     ${P}/dr_cd.c
@@ -325,6 +326,9 @@ dr_target("${br_vfb}"      "${br_common_inc}"                     "${br_defs}")
 # The rasterisers without fused multiply-add: x86 has none, so the host
 # tests (the same C on the PC) then check the badge's results bit for bit.
 set_property(SOURCE ${br_pentprim} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+# The same for port/dr_sqrt.c: its float steps as on the PC, where tools/sqrt_test.c
+# checks it.
+set_property(SOURCE ${P}/dr_sqrt.c APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off -fno-math-errno)
 dr_target("${br_x86emu}"   "${GEN}/lib/BRender-v1.3.2/x86emu"     "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_smacker}"  "${D}/lib/libsmacker"                  "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_inih}"     "${D}/lib/inih"                        "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
@@ -398,8 +402,9 @@ endforeach()
 # marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
 # BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
 # DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
+# sqrt: correctly rounded with integer steps, not bit by bit (port/dr_sqrt.c).
 foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType
-        DoInterfaceScreen
+        DoInterfaceScreen sqrt
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()

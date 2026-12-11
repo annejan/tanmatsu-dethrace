@@ -184,8 +184,33 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    end, and DR_ZPT_CHECK compares work.tsl too (before, the emulated run
    came last and would have hidden a difference there). PC: 10.7 M scan
    lines compared, 914 k of them lit, 0 differ. App 0x1dce80 (7% free).
+17. (not yet on the badge) sqrt for the game (port/dr_sqrt.c, --wrap):
+   correctly rounded with a float estimate, two Newton steps on integer
+   residuals and an exact integer fix-up; zero, negatives, subnormals,
+   infinity and NaN go to newlib. rv32sim on the badge ELF: 144
+   instructions a call instead of 774, 2000 values identical to newlib;
+   tools/sqrt_test.c on the PC: 2.1 G values identical to glibc. 266 call
+   sites in the game (CalcForce 17, ProcessFollowPath 10, ...).
+   Dead end: MungePedestrians' fabs(float - float) > float already
+   compiles to float code (GCC narrows a widened compare); 1.9% there is
+   something else, probably PSRAM misses over the pedestrian array.
 
 ## Lessons for the skill
+
+- newlib's double sqrt on a CPU without double hardware finds the root one
+  bit at a time: 774 instructions a call. A correctly rounded replacement
+  needs no double: a float estimate, two Newton steps on integer
+  residuals (the second residual fits in 64 bits, so only the low half of
+  q*q is needed) and an exact integer fix-up: 144 instructions, the same
+  bits (2.1 G values against glibc). Wrap only the normal positive case;
+  hand the rest to the real one. Watch for hidden library calls: a
+  uint64 to float conversion is __floatundisf, and sqrtf/lrintf stay calls
+  without -fno-math-errno. Source: port/dr_sqrt.c, tools/sqrt_test.c.
+  Badge: not yet. Belongs: symptoms.md (slow).
+- Before patching float code that looks like double math, read the
+  disassembly: GCC already turns `fabs(a - b) > c` with float a, b, c
+  into float instructions (a widened compare is exact). Source:
+  MungePedestrians, build 17 notes. Badge: no. Belongs: symptoms.md.
 
 - A pad mapped to keys needs two layouts (driving and menus) and a rule for
   the switch: a button held across it does nothing until let go, or the

@@ -76,6 +76,7 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 14 | Native set-up for textures of any width (by hand) | 6014 set-ups compared in the simulator; 172 k triangles on the PC | 2400 to 1073 instructions a set-up |
 | 15 | Affine power-of-two mappers native (by hand) | 152 k calls compared on the PC: workspace and whole buffers | 35 to 45% fewer instructions |
 | 16 | Lit perspective mapper native (generated), `work.tsl` written back | 10.7 M scan lines compared on the PC, 0.9 M of them lit | about 2% of a race moves to the faster code |
+| 17 | Correctly rounded `sqrt` with integer steps, for the game code | 2.1 G values against the PC's C library; 2000 in the simulator against newlib | 774 to 144 instructions a call |
 
 ## The techniques
 
@@ -150,6 +151,14 @@ Without `-fno-math-errno`, `lrintf()` is a library call, because it can
 set `errno`. The set-up had 108 of them. With the flag, each is one
 `fcvt.w.s` instruction. Search the disassembly for `jal` to math functions
 in hot code.
+
+Some library functions are slow for the same reason. newlib's double
+`sqrt` finds the root one bit at a time: 774 instructions a call, and the
+physics calls it thousands of times a frame. `port/dr_sqrt.c` (wrapped with
+`-Wl,--wrap=sqrt`) gives the same bits in 144 instructions. It makes a float
+estimate, does two Newton steps on integer residuals, and then does an
+exact integer check that makes the result correctly rounded, as IEEE
+requires. `tools/sqrt_test.c` compares it with the PC's C library.
 
 ### 7. Use the second core without rewriting the rasteriser
 
