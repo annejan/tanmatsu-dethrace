@@ -170,6 +170,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    set-ups and 8703 mixed ones bit-identical to build 11; the mixed sample
    8.60 M -> 7.74 M instructions. PC: pipe check 172 k compared, 0 differ,
    0 slow adds.
+15. (not yet on the badge) Affine power-of-two mappers native
+   (port/dr_pow2_native.h): DRAW_ZTI_I8_D16_POW2 and DRAW_ZT_I8_D16_POW2,
+   10% of a race in build 8, now on core 1. All state in locals, one loop
+   per direction; the pixel loop is 22 instructions (unlit). rv32sim,
+   synthetic 16-line call: 35-45% fewer instructions, same buffers and
+   workspace as build 14. PC, DR_POW2_CHECK: 132 k lit and 20 k unlit
+   calls compared (workspace, colour and depth buffers), 0 differ.
 
 ## Lessons for the skill
 

@@ -128,14 +128,15 @@ dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/pfpsetup.c
     "#include \"dr_pfpsetup_cheat_native.h\"\nint SETUP_FLOAT_CHECK_PERSPECTIVE_CHEAT_emulated() {")
 # The lit and unlit power-of-two rasterisers set every register before they
 # read it, and their caller reads none after: local registers, no copy back.
+# In front of them their native versions: port/dr_pow2_native.h.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2lit.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "void DRAW_ZTI_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
-    "void DRAW_ZTI_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
+    "#include \"dr_pow2_native.h\"\nDR_POW2_DEFINE(DRAW_ZTI_I8_D16_POW2, 1)\nvoid DRAW_ZTI_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2unl.c
     "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
     "void DRAW_ZT_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {"
-    "void DRAW_ZT_I8_D16_POW2(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
+    "#include \"dr_pow2_native.h\"\nDR_POW2_DEFINE(DRAW_ZT_I8_D16_POW2, 0)\nvoid DRAW_ZT_I8_D16_POW2_emulated(uint32_t *minorX, uint32_t *d_minorX, char direction, int32_t *halfCount, int pow2) {\n    DR_REGS_IN")
 foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c)
     list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/${f})
     list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${f})
@@ -145,7 +146,7 @@ list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     foreach(h dr_zpt_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
             dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h
-            dr_arbitrary_native.h)
+            dr_arbitrary_native.h dr_pow2_native.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
     endforeach()
 endif()

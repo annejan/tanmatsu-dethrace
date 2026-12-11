@@ -74,6 +74,7 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 10 | Triangles drawn on the second core | 186 k triangles compared | not yet measured |
 | 11 | Native triangle set-up (generated) | 8703 set-ups compared in the simulator; 185 k triangles on the PC | set-up instructions 1.49 M to 0.43 M |
 | 14 | Native set-up for textures of any width (by hand) | 6014 set-ups compared in the simulator; 172 k triangles on the PC | 2400 to 1073 instructions a set-up |
+| 15 | Affine power-of-two mappers native (by hand) | 152 k calls compared on the PC: workspace and whole buffers | 35 to 45% fewer instructions |
 
 ## The techniques
 
@@ -126,6 +127,14 @@ version had one `static inline` function with direction arguments, which
 GCC did not inline: it tested the arguments on every pixel.
 `port/dr_zpt.h` makes 20 `noinline` copies with constant arguments. Each
 copy is 40% smaller.
+
+The affine mappers (`port/dr_pow2_native.h`, build 15) show the same
+two problems as the perspective mapper. The current u, v and intensity live in
+`workspace`, and the direction is a run-time argument tested on every
+pixel. With all state in locals and one loop for each direction, the
+unlit pixel loop is 22 instructions. The check build (`DR_POW2_CHECK`) runs
+both versions from the same state on every 13th call. It compares the
+whole colour and depth buffers and the workspace.
 
 ### 5. Put the few hot globals in internal RAM
 
