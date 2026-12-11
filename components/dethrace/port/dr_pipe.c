@@ -158,11 +158,15 @@ typedef struct {
 
 typedef void (*dr_tri_fn)(brp_block*, brp_vertex*, brp_vertex*, brp_vertex*);
 
+typedef void dr_call_fn(void* a, void* b, void* c, void* d);
+
 typedef struct {
-    dr_tri_fn  fn;  // the c1_ copy
-    brp_block* block;
-    brp_vertex v[3];
-    dr_state   state;
+    dr_tri_fn   fn;  // the c1_ copy
+    brp_block*  block;
+    dr_call_fn* call;  // instead of a triangle: call(arg[0..3]) (queue_call())
+    void*       arg[4];
+    brp_vertex  v[3];
+    dr_state    state;
 } dr_job;
 
 // What dr_pipe_render() knows about a block, kept in its _reserved0.
@@ -190,7 +194,7 @@ static jmp_buf  capture_jmp;
 static brp_vertex* capture_v[3];
 static dr_job* volatile drawing;
 
-unsigned long dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes;
+unsigned long dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 // Microseconds the game task waited for the second core, and the second
 // core spent awake (drawing): the heartbeat (port/dr_tanmatsu.c).
 unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
@@ -258,6 +262,10 @@ static const struct {
 // --- The second core -------------------------------------------------------
 
 static void draw_job(dr_job* job) {
+    if (job->call != NULL) {
+        job->call(job->arg[0], job->arg[1], job->arg[2], job->arg[3]);
+        return;
+    }
     drawing = job;
     job->fn(job->block, &job->v[0], &job->v[1], &job->v[2]);
 }
@@ -378,6 +386,60 @@ void dr_pipe_sync(void) {
     flush();
 }
 
+// Inside a render call: the second core calls fn after the triangles queued
+// so far, and the game task goes on. For the game's own drawing that uses
+// nothing the game task changes meanwhile. Returns 0, and the caller calls
+// fn itself, outside a render call or without the second core.
+static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
+#ifndef DR_PIPE_CHECK
+    if (depth == 0 || ready <= 0) {
+        return 0;
+    }
+    const unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
+    if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
+        const int64_t start = now_us();
+        while (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
+            wait_a_little();
+        }
+        dr_pipe_wait_us += now_us() - start;
+    }
+    dr_job* job = &jobs[h % DR_PIPE_JOBS];
+    job->call   = fn;
+    job->arg[0] = a;
+    job->arg[1] = b;
+    job->arg[2] = c;
+    job->arg[3] = d;
+    dr_pipe_calls++;
+    atomic_store(&head, h + 1);
+    if (atomic_load(&sleeping)) {
+        wake_worker();
+    }
+    return 1;
+#else
+    (void)fn, (void)a, (void)b, (void)c, (void)d;
+    return 0;
+#endif
+}
+
+// The fog or darkness pass (depth.c, every frame): on the second core, after
+// the scene's opaque triangles. It reads the depth effect settings, the
+// shade tables and the two buffers; the game task changes none of them
+// before the scene ends (BrZbSceneRenderEnd() waits for it).
+struct br_actor;
+struct br_pixelmap;
+struct br_matrix34;
+void __real_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_buffer, struct br_actor* camera,
+                        struct br_matrix34* camera_to_world);
+static void depth_effect_job(void* a, void* b, void* c, void* d) {
+    __real_DepthEffect(a, b, c, d);
+}
+void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_buffer, struct br_actor* camera,
+                        struct br_matrix34* camera_to_world) {
+    if (!queue_call(depth_effect_job, render, depth_buffer, camera, camera_to_world)) {
+        __real_DepthEffect(render, depth_buffer, camera, camera_to_world);
+    }
+}
+
 #ifdef DR_PIPE_CHECK
 static unsigned long checked, differ;
 static uint8_t *     saved_c, *saved_z, *orig_c, *orig_z;
@@ -410,6 +472,7 @@ static int capture(dr_block_info* info, brp_block* block, brp_vertex* v0, brp_ve
                    dr_job* job) {
     job->fn    = info->copy;
     job->block = block;
+    job->call  = NULL;
     capture_v[0] = v0;
     capture_v[1] = v1;
     capture_v[2] = v2;

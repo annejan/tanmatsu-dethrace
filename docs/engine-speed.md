@@ -83,6 +83,8 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 21 | The same for textures of any width and for untextured triangles | 327 k triangles, both ways each time | about 450 instructions fewer a triangle |
 | 22 | Music decoded ahead, below the drawing's priority | badge only | 12% of the drawing core free while ahead |
 | 23 | One wait per scene instead of one per track column | page-protected buffers on the PC: every direct access found | about 50 waits a frame fewer |
+| 24 | Input task waits at least one tick with a pad connected | badge: black screen gone | (a fix) |
+| 25 | The fog pass on the second core, in order with the triangles | page-protected buffers on the PC, fog in the picture | the game core no longer waits for the opaque triangles mid-scene |
 
 ## The techniques
 

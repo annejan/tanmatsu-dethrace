@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // For the game's own drawing inside a scene (BrZbSceneRenderBegin() to
-// BrZbSceneRenderEnd()): the fog pass, the horizon, smoke, sparks and
-// proximity rays write the colour and depth buffers themselves. Before they
-// do, the second core finishes the triangles queued so far (port/dr_pipe.c).
+// BrZbSceneRenderEnd()): the horizon, smoke, sparks and proximity rays write
+// the colour and depth buffers themselves. Before they do, the second core
+// finishes the triangles queued so far (port/dr_pipe.c). The fog pass
+// (DepthEffect) instead runs on the second core, in order: dr_pipe.c.
 // Found on the PC with the buffers page-protected while triangles were
 // queued, and by reading the functions those scenes call.
 //

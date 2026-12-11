@@ -280,6 +280,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    waits again. Next: the fog pass as a job on core 1, in order with the
    triangles. Decoding ms in the heartbeat is wall time around the decode
    call (preempted by the worker), so 180-390 ms a second overstates it.
+25. (not yet on the badge) The fog/darkness pass (DepthEffect, every frame)
+   runs on the second core, queued after the scene's opaque triangles: a
+   job can now be a call (fn and 4 arguments) instead of a triangle
+   (queue_call(), port/dr_pipe.c; DepthEffect wrapped, its sync removed: on
+   the worker it would wait for itself). Heartbeat "pipe:" line counts the
+   other jobs. PC, tools/pipe_trap.py: 2736 fog passes queued, 0 accesses
+   by the game task while triangles were queued; fog right in the picture.
 
 ## Lessons for the skill
 

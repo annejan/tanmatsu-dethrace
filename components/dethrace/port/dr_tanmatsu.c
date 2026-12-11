@@ -25,7 +25,7 @@
 #include "dr_sdcache.h"
 #include "esp_heap_caps.h"
 
-extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes;
+extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 extern unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
 #include "esp_log.h"
 #include "esp_pm.h"
@@ -143,13 +143,14 @@ static void heartbeat_task(void* arg) {
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                  game_handle ? (unsigned)uxTaskGetStackHighWaterMark(game_handle) : 0u);
         // The second core's share of the drawing (port/dr_pipe.c).
-        static unsigned long      last_piped, last_direct, last_flushes;
+        static unsigned long      last_piped, last_direct, last_flushes, last_calls;
         static unsigned long long last_wait, last_busy;
         if (frames.frames) {
             ESP_LOGI(TAG,
-                     "pipe: %lu triangles on core 1, %lu on core 0, %lu flushes; core 0 waited %.1f ms, "
+                     "pipe: %lu triangles on core 1, %lu on core 0, %lu other jobs, %lu flushes; core 0 waited %.1f ms, "
                      "core 1 awake %.1f ms a frame",
-                     dr_pipe_piped - last_piped, dr_pipe_direct - last_direct, dr_pipe_flushes - last_flushes,
+                     dr_pipe_piped - last_piped, dr_pipe_direct - last_direct, dr_pipe_calls - last_calls,
+                     dr_pipe_flushes - last_flushes,
                      (dr_pipe_wait_us - last_wait) / 1000.0f / frames.frames,
                      (dr_pipe_busy_us - last_busy) / 1000.0f / frames.frames);
         }
@@ -167,6 +168,7 @@ static void heartbeat_task(void* arg) {
         last_piped   = dr_pipe_piped;
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;
+        last_calls   = dr_pipe_calls;
         last_wait    = dr_pipe_wait_us;
         last_busy    = dr_pipe_busy_us;
         last_shown = shown.presented;

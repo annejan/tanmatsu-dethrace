@@ -261,8 +261,6 @@ dr_patched_copy(src/DETHRACE/common/depth.c
     "#include \"depth.h\"" "#include \"depth.h\"\n#include \"dr_pipe_sync.h\""
     "void DoHorizon(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {"
     "void DoHorizon(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {\n    DR_PIPE_SYNC"
-    "void DepthEffect(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {"
-    "void DepthEffect(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world) {\n    DR_PIPE_SYNC"
     "void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {"
     "#include \"dr_depth.h\"\nvoid DoDepthByShadeTable_upstream(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {")
 # The game's own drawing inside a scene waits for the second core:
@@ -445,7 +443,7 @@ target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
 
 # The game task's half: each set-up stops the triangle function once it is
 # done, and the render calls mark where triangles may be queued.
-foreach(sym ${dr_pipe_setups} BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender)
+foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 

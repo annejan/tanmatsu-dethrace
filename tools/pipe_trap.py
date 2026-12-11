@@ -79,7 +79,7 @@ static void trap_handler(int sig, siginfo_t* si, void* ctx) {
     flush();
 }
 static void trap_report(void) {
-    fprintf(stderr, "trap: %lu faults, trap_report at %p\n", trap_faults, (void*)&trap_report);
+    fprintf(stderr, "trap: %lu faults, %lu calls queued, trap_report at %p\n", trap_faults, dr_pipe_calls, (void*)&trap_report);
     for (int k = 0; k < nsites; k++)
         fprintf(stderr, "trap site %p n=%lu exact=%lu callers %p %p %p %p\n", (void*)sites[k].rip, sites[k].n, sites[k].exact,
                 (void*)sites[k].caller[0], (void*)sites[k].caller[1], (void*)sites[k].caller[2], (void*)sites[k].caller[3]);
@@ -129,14 +129,14 @@ rep('''        dr_pipe_wait_us += now_us() - start;
 rep('''    if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
         const int64_t start = now_us();''', '''    if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
         flush();
-        const int64_t start = now_us();''')
+        const int64_t start = now_us();''', 2)
 
 # After a push: protect.
 rep('''    atomic_store(&head, h + 1);
     if (atomic_load(&sleeping)) {
         wake_worker();
     }''', '''    atomic_store(&head, h + 1);
-    protect_now();''')
+    protect_now();''', 2)
 
 # Install once.
 rep('''        ready = start_worker() ? 1 : -1;''', '''        ready = start_worker() ? 1 : -1;
