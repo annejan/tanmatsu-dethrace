@@ -28,6 +28,7 @@
 extern bool               dr_pipe_profile_worker;
 extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 extern unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
+extern unsigned long long dr_pipe_wait_full_us, dr_pipe_wait_sync_us, dr_pipe_inside_us;
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_system.h"
@@ -209,6 +210,18 @@ static void heartbeat_task(void* arg) {
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;
         last_calls   = dr_pipe_calls;
+        {
+            // Where core 0 waits, and how long it spends inside render calls.
+            static unsigned long long last_full, last_sync, last_inside;
+            const float               f = frames.frames ? frames.frames : 1;
+            ESP_LOGI(TAG, "waits: %.1f ms queue full, %.1f ms sync, %.1f ms render call end; %.1f ms inside render calls a frame",
+                     (dr_pipe_wait_full_us - last_full) / 1000.0f / f, (dr_pipe_wait_sync_us - last_sync) / 1000.0f / f,
+                     ((dr_pipe_wait_us - last_wait) - (dr_pipe_wait_full_us - last_full) - (dr_pipe_wait_sync_us - last_sync)) / 1000.0f / f,
+                     (dr_pipe_inside_us - last_inside) / 1000.0f / f);
+            last_full   = dr_pipe_wait_full_us;
+            last_sync   = dr_pipe_wait_sync_us;
+            last_inside = dr_pipe_inside_us;
+        }
         last_wait    = dr_pipe_wait_us;
         last_busy    = dr_pipe_busy_us;
         last_shown = shown.presented;

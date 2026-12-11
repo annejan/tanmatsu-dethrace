@@ -321,6 +321,15 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
 29. (not yet on the badge) Heartbeat "tasks:" line, every task above 2%
    of a core over the last 4 s (CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS,
    debug build only): who runs on core 1 instead of the worker.
+   Badge: looks and sounds right. Per 4 s, % of one core: dr-game 67-73,
+   IDLE0 18-26, tpk-audio 6-8 (core 0); dr-pipe 47-53, IDLE1 28-33
+   (core 1); dr-cd 12 (either core); USB HID Host 3. So the decoder and
+   the audio are not what holds core 1 back: the two cores take turns.
+   (The profiler's "ready at the end of a critical section" samples are
+   the worker preempted by the sampler itself.)
+30. (not yet on the badge) Heartbeat "waits:" line: core 0's wait split
+   into queue full, dr_pipe_sync() and render call end, and its time
+   inside render calls a frame.
 
 ## Lessons for the skill
 

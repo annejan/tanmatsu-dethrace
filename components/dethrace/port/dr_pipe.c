@@ -199,6 +199,11 @@ unsigned long dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 // Microseconds the game task waited for the second core, and the second
 // core spent awake (drawing): the heartbeat (port/dr_tanmatsu.c).
 unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
+// Parts of dr_pipe_wait_us: with the queue full (core 1 behind inside a
+// scene), and in dr_pipe_sync() (the game draws itself); the rest is at the
+// end of a render call. And the game task's time inside render calls.
+unsigned long long dr_pipe_wait_full_us, dr_pipe_wait_sync_us, dr_pipe_inside_us;
+static int64_t     inside_since;
 
 // Points the state's pointers into the three vertices at the job's copies:
 // workspace.v0 to v2, the registers and top_mid_bot_vertices. The only
@@ -420,7 +425,9 @@ static void flush(void) {
 
 // port/dr_pipe_sync.h: the game is about to draw into the buffers itself.
 void dr_pipe_sync(void) {
+    const unsigned long long before = dr_pipe_wait_us;
     flush();
+    dr_pipe_wait_sync_us += dr_pipe_wait_us - before;
 }
 
 // Inside a render call: the second core calls fn after the triangles queued
@@ -437,6 +444,7 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
         const int64_t start = now_us();
         wait_for(h - DR_PIPE_JOBS + 1);
         dr_pipe_wait_us += now_us() - start;
+        dr_pipe_wait_full_us += now_us() - start;
     }
     dr_job* job = &jobs[h % DR_PIPE_JOBS];
     job->call   = fn;
@@ -541,6 +549,7 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
         const int64_t start = now_us();
         wait_for(h - DR_PIPE_JOBS + 1);
         dr_pipe_wait_us += now_us() - start;
+        dr_pipe_wait_full_us += now_us() - start;
     }
     dr_job* job = &jobs[h % DR_PIPE_JOBS];
     if (info->mode == MODE_UNKNOWN) {
@@ -628,12 +637,15 @@ static void enter(void) {
 #endif
         }
     }
-    depth++;
+    if (depth++ == 0) {
+        inside_since = now_us();
+    }
 }
 
 static void leave(void) {
     if (--depth == 0) {
         flush();
+        dr_pipe_inside_us += now_us() - inside_since;
     }
 }
 
