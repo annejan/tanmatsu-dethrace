@@ -65,6 +65,21 @@ launcher on a key.
 The other keys are Carmageddon's own (`DATA/KEYMAP_0.TXT`). A USB keyboard
 works too.
 
+A USB game controller (buttons named by their place, as on an Xbox pad):
+
+| Controller | Driving | Menus |
+|---|---|---|
+| Left stick, d-pad | steer, accelerate, brake | move |
+| A, right trigger | accelerate | A: choose |
+| X, left trigger | brake, reverse | |
+| B | handbrake | back |
+| Y | recovery | |
+| LB | cockpit view | |
+| RB | repair | |
+| Right stick | look around | |
+| Start | race menu | choose |
+| Back | map | back |
+
 ## Install
 
 From the app repository with the Tanmatsu launcher, when it is there. Or

@@ -24,7 +24,7 @@
 //   1 to 9, 0       keypad 1 to 9, 0
 //   - and =         keypad - (pedestrians) and keypad +
 // The volume keys change the speaker volume; the power button leaves the
-// game (dr_tanmatsu_leave()).
+// game (dr_tanmatsu_leave()). A USB game controller: port/dr_pad.c.
 
 #include "dr_input.h"
 
@@ -175,6 +175,10 @@ static void game_key(uint8_t code, bool down) {
     }
 }
 
+void dr_input_game_key(uint8_t code, bool down) {
+    game_key(code, down);
+}
+
 static void release_all(void) {
     for (int code = 1; code < 256; code++) {
         if (down_count[code] != 0) {
@@ -298,8 +302,13 @@ static atomic_bool   stopping;
 static void drain_task(void* arg) {
     (void)arg;
     bsp_input_event_t event;
+    bool              pad = false;
     while (!atomic_load(&stopping)) {
-        if (xQueueReceive(bsp_queue, &event, pdMS_TO_TICKS(100)) != pdTRUE) {
+        // A connected game controller is looked at every 5 ms
+        // (port/dr_pad.c), so that a short press is seen.
+        const BaseType_t got = xQueueReceive(bsp_queue, &event, pdMS_TO_TICKS(pad ? 5 : 100));
+        pad                  = dr_pad_sample();
+        if (got != pdTRUE) {
             continue;
         }
         bool wanted = false;
@@ -354,7 +363,8 @@ void dr_input_start(void) {
     // The key that started the app in the launcher is not for the game.
     xQueueReset(bsp_queue);
     xTaskCreatePinnedToCore(drain_task, "dr-input", 3072, NULL, 6, &drain_handle, 1);
-    // A USB keyboard sends its keys through the same queue.
+    // A USB keyboard sends its keys through the same queue; a game
+    // controller is read by dr_pad_sample().
     if (bsp_power_set_usb_host_boost_enabled(true) == ESP_OK && badge_hid_init(bsp_queue) != ESP_OK) {
         ESP_LOGW(TAG, "No USB host");
         bsp_power_set_usb_host_boost_enabled(false);
@@ -402,6 +412,7 @@ void dr_input_pump(void) {
             handle_navigation(&event.args_navigation);
         }
     }
+    dr_pad_pump();
 }
 
 // The four driving actions of the default key map are the keypad's 4, 6, 8

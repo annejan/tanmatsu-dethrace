@@ -256,6 +256,7 @@ set(port_srcs
     ${P}/dr_tanmatsu.c
     ${P}/dr_platform.c
     ${P}/dr_input.c
+    ${P}/dr_pad.c
     ${P}/dr_os.c
     ${P}/dr_audio.c
     ${P}/dr_cd.c
@@ -390,7 +391,9 @@ endforeach()
 # driving keys on the arrows (port/dr_input.c). fread: the profiler's file
 # marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
 # BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
+# DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
 foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType
+        DoInterfaceScreen
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()

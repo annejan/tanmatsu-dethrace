@@ -97,8 +97,8 @@ them first.
 
 ## To do (asked by the human)
 
-- USB game controller support (2026-12-10: "a bit later on"). badge_hid
-  already runs for keyboards; see input.md for gamepads.
+- USB game controller support (2026-12-10: "a bit later on"): done in
+  build 12, not yet tried with a pad.
 
 ## Builds
 
@@ -153,8 +153,21 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    8703 set-ups bit-identical to build 10. PC: pipe check 185 k compared,
    0 differ. App 0x1d8180 (8% free). Left: the arbitrary-width set-up
    (ARBITRARY_SETUP and its helpers, 2650 instructions, 7% of set-ups).
+12. (not yet on the badge) USB game controller (port/dr_pad.c): sampled
+   every 5 ms on the input task, keys on the game task; a driving layout in
+   a race with no menu up (DoInterfaceScreen wrapped), a menu layout
+   otherwise; a button held over a layout change waits for its release.
+   Logic tested on the PC with stub reports; no pad on the badge yet.
 
 ## Lessons for the skill
+
+- A pad mapped to keys needs two layouts (driving and menus) and a rule for
+  the switch: a button held across it does nothing until let go, or the
+  accelerator held over the finish line presses Enter on the results.
+  dethrace has no "menu up" flag; wrapping DoInterfaceScreen() gives one.
+  Sample the pad every few milliseconds and keep "seen down since the last
+  pump", or a short tap between two game frames is lost. Source:
+  port/dr_pad.c. Badge: not yet. Belongs: input.md.
 
 - No badge? Run the badge's own ELF on the PC: a 400-line RV32IMFC
   interpreter in Python (tools/rv32sim.py) that loads the allocated
