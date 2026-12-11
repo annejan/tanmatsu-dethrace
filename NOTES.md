@@ -107,8 +107,15 @@ them first.
   port/display.c:425-446; 6 ms vs 16 ms CPU there, d6f119b). Here: 1.9 ms
   a frame at 320x200, about 9 ms at 640x480. Blend must finish before
   Swap returns (game redraws the same 8-bit buffer). Badge-only check.
-- First measure builds 9 to 21 on the badge: the heartbeat "pipe:" line
-  says which core limits.
+- Measured build 21 (2026-12-11, human: "looked, sounded and played
+  great", no pad tried): race 12-17 fps (build 8: 11-15), game 57-82 ms a
+  frame, of which core 0 waits 17-28 ms for core 1 in 700-860 flushes per
+  4 s (about 50 a frame: leave() flushes after every top-level render
+  call). Core 1 awake 25-38 ms a frame. Audio on core 1: music 112-128 ms
+  a second (12%, sim said 5%: PSRAM), mixing 18-64 ms a second.
+  Next: (1) flush only where the game touches the buffers itself, not
+  after every render call: up to 20 ms a frame; (2) music decoding off
+  core 1's high priority.
 
 ## Builds
 
