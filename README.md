@@ -10,11 +10,12 @@ the Ogg Vorbis tracks of the Steam edition.
 Status, version 0.1.0, played on a Tanmatsu:
 
 - The menus, the races, the sound effects and the music work.
-- Races run at 11 to 15 frames a second at 320x200. Loading a race takes
-  about 30 seconds.
+- Races run at 10 to 20 frames a second at 320x200, most of the time 15
+  to 18. Loading a race takes about 30 seconds.
 - Not tested yet: the Splat Pack, long play, saved games over many
   sessions, the replay, network play (not supported).
-- To do: a USB game controller, 640x480.
+- A USB game controller works (see Controls).
+- To do: 640x480.
 
 This is a port, not a copy of the game: bring your own game data.
 
@@ -132,7 +133,8 @@ without these.
   - The triangle set-up is translated to native C by a script
     (`tools/gen_setup_native.py`); the result is committed.
   - The second core draws the triangles while the first core sets up the
-    next ones (`port/dr_pipe.c`).
+    next ones, and the first core helps draw while it waits
+    (`port/dr_pipe.c`).
   Each change after the `float` stack was checked on a PC: the old and the
   new code run on the same input, and the result must be the same, bit for
   bit. [docs/engine-speed.md](docs/engine-speed.md) tells how, for use in

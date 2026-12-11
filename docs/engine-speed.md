@@ -85,6 +85,10 @@ yet measured on the badge. Builds 12 and 13 were not about speed.
 | 23 | One wait per scene instead of one per track column | page-protected buffers on the PC: every direct access found | about 50 waits a frame fewer |
 | 24 | Input task waits at least one tick with a pad connected | badge: black screen gone | (a fix) |
 | 25 | The fog pass on the second core, in order with the triangles | page-protected buffers on the PC, fog in the picture | the game core no longer waits for the opaque triangles mid-scene |
+| 26 | Smoke waits for the second core only when a circle is on the screen | page-protected buffers on the PC: 0 direct accesses | a wait in 835 of 2932 frames instead of every frame |
+| 28 | The game task sleeps while it waits; audio mixing on core 0 | badge: music smooth, 0 underruns | (no change in frame rate: measured why in 29 to 30) |
+| 31 | No wait in DoHorizon(): it adds the sky model, it draws nothing | page-protected buffers on the PC: 0 direct accesses | 13 to 15 ms of wait moved to the scene end (the second core is the limit there) |
+| 32 | The game core draws queued triangles while it waits, when their screen box overlaps no earlier triangle not yet drawn | each batch drawn in order and out of order on the PC, compared: 43750 batches, 0 differ; changed pixels all inside the box | core 0 draws 2 to 10% of the triangles; waits 12 to 22 ms a frame instead of 12 to 29 |
 
 ## The techniques
 
