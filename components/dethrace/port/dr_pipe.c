@@ -663,7 +663,8 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 unsigned long dr_pipe_helped;
 static dr_state help_state;
 static int      help_saved;
-extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands;  // bench switches, below
+extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands, dr_pipe_no_twod;  // bench switches, below
+static int twod_frame;  // port/dr_twod.h: see __wrap_RenderAFrame()
 
 __attribute__((unused)) static int help_one(void) {
     const unsigned t = atomic_load(&tail);
@@ -1931,7 +1932,7 @@ void* dr_pipe_data(unsigned size) {
     (void)size;
     return NULL;
 #else
-    if (ready <= 0 || depth == 0 || size > DR_PIPE_DATA) {
+    if (ready <= 0 || (depth == 0 && !twod_frame) || size > DR_PIPE_DATA) {
         return NULL;
     }
     if (pay == NULL) {
@@ -1975,7 +1976,7 @@ void dr_pipe_queue(void (*fn)(void* data), unsigned used) {
     pay_head         = (pay_open + used + 7) & ~7u;
     dr_pipe_data_jobs++;
     if (!push_call(data_job, (void*)fn, data, (void*)(uintptr_t)pay_head, NULL)) {
-        flush();  // cannot happen after dr_pipe_data(): ready and in a render call
+        flush();  // cannot happen after dr_pipe_data(): ready, and in a render call or a 2D frame
         data_job((void*)fn, data, (void*)(uintptr_t)pay_head, NULL);
     }
 #ifdef DR_DEFER_CHECK
@@ -2026,7 +2027,7 @@ static int in_frame;
 // pipeline a picture difference comes from, or what a part gains.
 // dr_pipe_no_bands 2: band sessions only in a wait for the whole queue
 // (band_session()).
-int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands;
+int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands, dr_pipe_no_twod;
 void       dr_present_frame(int start) __attribute__((weak));
 void       dr_present_write(const void* pixels) __attribute__((weak));
 // Time of the fills and their number, on whichever core did them: the
@@ -2098,6 +2099,7 @@ void __wrap_BrPixelmapRectangleFill(br_pixelmap* dst, br_int_32 x, br_int_32 y, 
         dr_present_write(dst->pixels);
     }
     if (x != 0 || y != 0 || !depth_fill(depth_clear_job, dst, w, h, colour)) {
+        dr_pipe_twod_sync(dst->pixels);
         __real_BrPixelmapRectangleFill(dst, x, y, w, h, colour);
     }
 }
@@ -2107,8 +2109,147 @@ void __wrap_BrPixelmapFill(br_pixelmap* dst, br_uint_32 colour) {
         dr_present_write(dst->pixels);
     }
     if (!depth_fill(depth_fill_job, dst, 0, 0, colour)) {
+        dr_pipe_twod_sync(dst->pixels);
         __real_BrPixelmapFill(dst, colour);
     }
+}
+
+// --- The frame's 2D drawing (port/dr_twod.h) -----------------------------
+//
+// In a 2D frame (a RenderAFrame() that is not the map and not the action
+// replay; bench option twod=0 turns it off) no render call waits for the
+// second core at its end: the game task goes on to the 2D drawing after the
+// scenes (the cockpit image, the mirror, the instruments, the texts) while
+// the second core still draws the triangles. That drawing goes into the
+// back buffer as jobs too, in order after the triangles (port/dr_twod.h),
+// or waits first (dr_pipe_twod_sync()). The swap waits for all of it
+// (__wrap_BrPixelmapDoubleBuffer()). Checked on the PC with
+// tools/pipe_trap.py: no game code touches the buffers while jobs are
+// queued.
+extern int gMap_mode, gAction_replay_mode;
+
+// The back buffer's bytes; gRender_screen and the mirror point into them.
+static int in_back(const void* pixels) {
+    if (gBack_screen == NULL || gBack_screen->pixels == NULL || gBack_screen->row_bytes <= 0) {
+        return 0;
+    }
+    const uint8_t* lo = gBack_screen->pixels;
+    const uint8_t* p  = pixels;
+    return p >= lo && p < lo + (size_t)gBack_screen->row_bytes * gBack_screen->height;
+}
+
+void* dr_pipe_twod_data(const void* dst_pixels, unsigned size) {
+    if (!twod_frame || !in_back(dst_pixels)) {
+        return NULL;
+    }
+    return dr_pipe_data(size);
+}
+
+int dr_pipe_twod_on(const void* dst_pixels) {
+    return twod_frame && ready > 0 && in_back(dst_pixels);
+}
+
+int dr_pipe_twod_ref(const void* pixels) {
+    return in_back(pixels);
+}
+
+void dr_pipe_twod_sync(const void* dst_pixels) {
+    (void)dst_pixels;
+    if (twod_frame) {
+        dr_pipe_sync();
+    }
+}
+
+// BRender's rectangle copy (the mirror into the back buffer) and line (the
+// needles) in a 2D frame: a job with copies of the pixelmaps. The copy's
+// source must be in the back buffer too, so the job reads it when it runs.
+// Returns 0 if not queued: then the caller draws (after a wait, in a 2D
+// frame). port/dr_present.c's wraps call these; the PC pipe build, without
+// that file, has the weak wraps below.
+void __real_BrPixelmapRectangleCopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixelmap* src, br_int_32 sx,
+                                    br_int_32 sy, br_int_32 w, br_int_32 h);
+void __real_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2, br_int_32 y2,
+                           br_uint_32 colour);
+typedef struct {
+    br_pixelmap d, s;
+    br_int_32   a, b, c, e, f, g;
+    br_uint_32  colour;
+} twod_br_job;
+
+static void twod_rect_draw(void* data) {
+    twod_br_job* j = data;
+    __real_BrPixelmapRectangleCopy(&j->d, j->a, j->b, &j->s, j->c, j->e, j->f, j->g);
+}
+static void twod_line_draw(void* data) {
+    twod_br_job* j = data;
+    __real_BrPixelmapLine(&j->d, j->a, j->b, j->c, j->e, j->colour);
+}
+#ifdef DR_DEFER_CHECK
+static void twod_rect_ref(void* ctx, long dc, long dz) {
+    (void)dz;
+    twod_br_job j = *(twod_br_job*)ctx;
+    j.d.pixels    = (char*)j.d.pixels + dc;
+    j.s.pixels    = (char*)j.s.pixels + dc;
+    twod_rect_draw(&j);
+}
+static void twod_line_ref(void* ctx, long dc, long dz) {
+    (void)dz;
+    twod_br_job j = *(twod_br_job*)ctx;
+    j.d.pixels    = (char*)j.d.pixels + dc;
+    twod_line_draw(&j);
+}
+#endif
+
+int dr_pipe_twod_rectcopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixelmap* src, br_int_32 sx, br_int_32 sy,
+                          br_int_32 w, br_int_32 h) {
+    twod_br_job* j = in_back(src->pixels) ? dr_pipe_twod_data(dst->pixels, sizeof(*j)) : NULL;
+    if (j == NULL) {
+        dr_pipe_twod_sync(dst->pixels);
+        return 0;
+    }
+    *j = (twod_br_job){*dst, *src, dx, dy, sx, sy, w, h, 0};
+#ifdef DR_DEFER_CHECK
+    twod_br_job r = *j;
+    dr_pipe_defer_ref("rect", twod_rect_ref, &r, gBack_screen, gDepth_buffer);
+#endif
+    dr_pipe_queue(twod_rect_draw, sizeof(*j));
+    return 1;
+}
+
+int dr_pipe_twod_line(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2, br_int_32 y2, br_uint_32 colour) {
+    twod_br_job* j = dr_pipe_twod_data(dst->pixels, sizeof(*j));
+    if (j == NULL) {
+        dr_pipe_twod_sync(dst->pixels);
+        return 0;
+    }
+    *j = (twod_br_job){*dst, {0}, x1, y1, x2, y2, 0, 0, colour};
+#ifdef DR_DEFER_CHECK
+    twod_br_job r = *j;
+    dr_pipe_defer_ref("line2d", twod_line_ref, &r, gBack_screen, gDepth_buffer);
+#endif
+    dr_pipe_queue(twod_line_draw, sizeof(*j));
+    return 1;
+}
+
+__attribute__((weak)) void __wrap_BrPixelmapRectangleCopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy,
+                                                          br_pixelmap* src, br_int_32 sx, br_int_32 sy, br_int_32 w,
+                                                          br_int_32 h) {
+    if (!dr_pipe_twod_rectcopy(dst, dx, dy, src, sx, sy, w, h)) {
+        __real_BrPixelmapRectangleCopy(dst, dx, dy, src, sx, sy, w, h);
+    }
+}
+__attribute__((weak)) void __wrap_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2,
+                                                 br_int_32 y2, br_uint_32 colour) {
+    if (!dr_pipe_twod_line(dst, x1, y1, x2, y2, colour)) {
+        __real_BrPixelmapLine(dst, x1, y1, x2, y2, colour);
+    }
+}
+
+// The swap reads the back buffer: every job first.
+void __real_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src);
+void __wrap_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src) {
+    flush();
+    __real_BrPixelmapDoubleBuffer(dst, src);
 }
 
 void __real_RenderAFrame(int pDepth_mask_on);
@@ -2117,7 +2258,9 @@ void __wrap_RenderAFrame(int pDepth_mask_on) {
         dr_present_frame(1);
     }
     in_frame = 1;
+    twod_frame = ready > 0 && !dr_pipe_no_twod && !gMap_mode && !gAction_replay_mode;
     __real_RenderAFrame(pDepth_mask_on);
+    twod_frame = 0;
     in_frame = 0;
     if (dr_present_frame) {
         dr_present_frame(0);
@@ -2411,7 +2554,7 @@ static void leave(void) {
 #ifdef DR_LAZY_NEG
         lazy = in_frame;
 #endif
-        if (!lazy || dr_pipe_no_lazy) {
+        if ((!lazy && !twod_frame) || dr_pipe_no_lazy) {
             flush();
         }
 #ifdef DR_WAIT_SITES

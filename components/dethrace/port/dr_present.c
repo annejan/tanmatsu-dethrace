@@ -13,6 +13,14 @@
 #include <stddef.h>
 
 #include "brender.h"
+#include "dr_pipe_sync.h"
+
+// port/dr_pipe.c: the 2D frame's jobs (port/dr_twod.h). Weak: the PC check
+// without the pipe has none.
+int dr_pipe_twod_rectcopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixelmap* src, br_int_32 sx, br_int_32 sy,
+                          br_int_32 w, br_int_32 h) __attribute__((weak));
+int dr_pipe_twod_line(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2, br_int_32 y2, br_uint_32 colour)
+    __attribute__((weak));
 
 const uint8_t* dr_present_lo;
 const uint8_t* dr_present_hi;
@@ -76,12 +84,16 @@ void __real_BrPixelmapRectangleCopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy
 void __wrap_BrPixelmapRectangleCopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixelmap* src, br_int_32 sx,
                                     br_int_32 sy, br_int_32 w, br_int_32 h) {
     TOUCH(dst->pixels);
+    if (dr_pipe_twod_rectcopy && dr_pipe_twod_rectcopy(dst, dx, dy, src, sx, sy, w, h)) {
+        return;
+    }
     __real_BrPixelmapRectangleCopy(dst, dx, dy, src, sx, sy, w, h);
 }
 
 void __real_BrPixelmapCopy(br_pixelmap* dst, br_pixelmap* src);
 void __wrap_BrPixelmapCopy(br_pixelmap* dst, br_pixelmap* src) {
     TOUCH(dst->pixels);
+    DR_TWOD_SYNC(dst->pixels);
     __real_BrPixelmapCopy(dst, src);
 }
 
@@ -90,12 +102,16 @@ void __real_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_
 void __wrap_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2, br_int_32 y2,
                            br_uint_32 colour) {
     TOUCH(dst->pixels);
+    if (dr_pipe_twod_line && dr_pipe_twod_line(dst, x1, y1, x2, y2, colour)) {
+        return;
+    }
     __real_BrPixelmapLine(dst, x1, y1, x2, y2, colour);
 }
 
 void __real_BrPixelmapPixelSet(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_32 colour);
 void __wrap_BrPixelmapPixelSet(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_32 colour) {
     TOUCH(dst->pixels);
+    DR_TWOD_SYNC(dst->pixels);
     __real_BrPixelmapPixelSet(dst, x, y, colour);
 }
 
@@ -104,6 +120,7 @@ void __real_BrPixelmapText(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_3
 void __wrap_BrPixelmapText(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_32 colour, br_font* font,
                            char* text) {
     TOUCH(dst->pixels);
+    DR_TWOD_SYNC(dst->pixels);
     __real_BrPixelmapText(dst, x, y, colour, font, text);
 }
 
@@ -117,6 +134,7 @@ br_int_32 BrVSprintfN(char* buf, br_size_t buf_size, char* fmt, va_list args);
 void __wrap_BrPixelmapTextF(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_32 colour, br_font* font,
                             char* fmt, ...) {
     TOUCH(dst->pixels);
+    DR_TWOD_SYNC(dst->pixels);
     char*   ss = BrScratchString();
     va_list args;
     va_start(args, fmt);

@@ -100,8 +100,12 @@ endif()
 # set-up stops the triangle function once it is done, and the render calls
 # mark where triangles may be queued. RenderAFrame, BrPixelmapRectangleFill
 # and BrPixelmapFill: the frame's depth clears are queued too.
+# BrPixelmapDoubleBuffer, BrPixelmapRectangleCopy and BrPixelmapLine: the
+# frame's 2D drawing (port/dr_twod.h; dr_pipe.c's weak wraps of the copy and
+# the line).
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
-        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill)
+        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer
+        BrPixelmapRectangleCopy BrPixelmapLine)
     target_link_options(dethrace_pipe PRIVATE "-Wl,--wrap=${sym}")
 endforeach()
 
@@ -126,7 +130,7 @@ endif()
 # screen set-up for present_check.c. RenderAFrame and the two fills are
 # wrapped once, in dr_pipe.c, which calls dr_present.c.
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
-        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill
+        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer
         BrPixelmapRectangleCopy BrPixelmapCopy BrPixelmapLine BrPixelmapPixelSet BrPixelmapText BrPixelmapTextF
         BrPixelmapFree
         PDAllocateScreenAndBack)

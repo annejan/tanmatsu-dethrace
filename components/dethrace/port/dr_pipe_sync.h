@@ -45,6 +45,22 @@ void* dr_pipe_data(unsigned size) __attribute__((weak));
 // first `used` bytes of the room are the job's.
 void dr_pipe_queue(void (*fn)(void* data), unsigned used) __attribute__((weak));
 
+// The frame's 2D drawing (port/dr_twod.h, port/dr_pipe.c). Room for a job
+// that draws into the pixels at dst_pixels, or NULL: then call
+// dr_pipe_twod_sync() and draw at once. dr_pipe_twod_ref(): queued jobs may
+// still write these pixels, so a job reads them when it runs (it does not
+// copy them now). dr_pipe_twod_sync(): the game is about to write the
+// pixels at dst_pixels itself.
+void* dr_pipe_twod_data(const void* dst_pixels, unsigned size) __attribute__((weak));
+int   dr_pipe_twod_on(const void* dst_pixels) __attribute__((weak));  // may a job draw there?
+int   dr_pipe_twod_ref(const void* pixels) __attribute__((weak));
+void  dr_pipe_twod_sync(const void* dst_pixels) __attribute__((weak));
+
+#define DR_TWOD_SYNC(pixels)              \
+    if (dr_pipe_twod_sync) {              \
+        dr_pipe_twod_sync(pixels);        \
+    }
+
 // DR_DEFER_CHECK (host test, port/dr_pipe.c) only: before a job is queued,
 // ref(ctx, dc, dz) draws the same at once, the original way, into copies of
 // the screen's and the depth buffer's pixels, dc and dz bytes away.

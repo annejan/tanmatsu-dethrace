@@ -410,9 +410,10 @@ target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
 # The game task's half: each set-up stops the triangle function once it is
 # done, and the render calls mark where triangles may be queued.
 # RenderAFrame, BrPixelmapRectangleFill and BrPixelmapFill: the frame's
-# depth clears are queued too.
+# depth clears are queued too. BrPixelmapDoubleBuffer: the swap waits for the
+# frame's 2D jobs (port/dr_twod.h).
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender
-        RenderAFrame BrPixelmapRectangleFill BrPixelmapFill)
+        RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 

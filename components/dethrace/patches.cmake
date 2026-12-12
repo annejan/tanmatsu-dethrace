@@ -185,11 +185,27 @@ dr_patched_copy(src/DETHRACE/common/spark.c
 # past the end (port/dr_cosine.h). It stays 0, cos(pi/2).
 # The car shadows' scenes do not wait for the second core at their end: the
 # main scene comes right after them (port/dr_pipe_sync.h, DR_PIPE_LAZY).
+# The 2D drawing after the scenes: the masked and on-screen copies and the
+# cockpit image queue jobs (port/dr_twod.h); the sheared, scaled and doubled
+# copies wait for the queued jobs first.
 dr_patched_copy(src/DETHRACE/common/graphics.c
     "float gCosine_array[64]" "#include \"dr_cosine.h\"\nextern float gCosine_array[64] DR_COSINE_65"
     "#include \"graphics.h\"" "#include \"graphics.h\"\n#include \"dr_pipe_sync.h\""
     "        RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world)"
-    "        DR_PIPE_LAZY(RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world))")
+    "        DR_PIPE_LAZY(RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world))"
+    "#include <math.h>" "#include <math.h>\n#define DR_TWOD_GRAPHICS\n#include \"dr_twod.h\""
+    "void DRPixelmapRectangleMaskedCopy(br_pixelmap* pDest," "void DRPixelmapRectangleMaskedCopy_upstream(br_pixelmap* pDest,"
+    "void DRPixelmapRectangleOnscreenCopy(br_pixelmap* pDest," "void DRPixelmapRectangleOnscreenCopy_upstream(br_pixelmap* pDest,"
+    "void CopyStripImage(br_pixelmap* pDest," "void CopyStripImage_upstream(br_pixelmap* pDest,"
+    "void DRPixelmapRectangleShearedCopy(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pDest_y, br_pixelmap* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_int_16 pWidth, br_int_16 pHeight, tX1616 pShear) {" "void DRPixelmapRectangleShearedCopy(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pDest_y, br_pixelmap* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_int_16 pWidth, br_int_16 pHeight, tX1616 pShear) {\n    DR_TWOD_SYNC(pDest->pixels);"
+    "void DRPixelmapRectangleVScaledCopy(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pDest_y, br_pixelmap* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_int_16 pWidth, br_int_16 pHeight) {" "void DRPixelmapRectangleVScaledCopy(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pDest_y, br_pixelmap* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_int_16 pWidth, br_int_16 pHeight) {\n    DR_TWOD_SYNC(pDest->pixels);"
+    "void DRPixelmapDoubledCopy(br_pixelmap* pDestn, br_pixelmap* pSource, int pSource_width, int pSource_height, int pX_offset, int pY_offset) {" "void DRPixelmapDoubledCopy(br_pixelmap* pDestn, br_pixelmap* pSource, int pSource_width, int pSource_height, int pX_offset, int pY_offset) {\n    DR_TWOD_SYNC(pDestn->pixels);")
+
+# The frame's 2D drawing on the second core (port/dr_twod.h): DimRectangle()
+# queues a job in a 2D frame.
+dr_patched_copy(src/DETHRACE/common/displays.c
+    "#include <stdlib.h>" "#include <stdlib.h>\n#define DR_TWOD_DISPLAYS\n#include \"dr_twod.h\""
+    "void DimRectangle(br_pixelmap* pPixelmap," "void DimRectangle_upstream(br_pixelmap* pPixelmap,")
 
 # MungePedestrians() with fewer cache lines (port/dr_peds.h): a
 # pedestrian's position next to its actor pointer, and a far pedestrian's
