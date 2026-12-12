@@ -180,4 +180,4 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|state check|wait check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
+grep -E '^(pipe check|help check|state check|state lists used|wait check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20

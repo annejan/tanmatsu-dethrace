@@ -440,6 +440,33 @@ static int sc_full;  // the copy's set-up loads the whole state (state_check())
 #define HELP_POISON()
 #endif
 
+#ifdef DR_POISON
+// Check builds: how many triangles each set-up's list drew after a poison,
+// so a list that no triangle used shows up as 0 in the report.
+#define DR_PIPE_FN(name)
+#define DR_PIPE_SETUP(name) static unsigned long poison_used_##name;
+#include "dr_pipe_list.h"
+#undef DR_PIPE_SETUP
+static void poison_used_report(void) {
+    fprintf(stderr, "state lists used:");
+#define DR_PIPE_SETUP(name) fprintf(stderr, " %s %lu", #name + 14, poison_used_##name);
+#include "dr_pipe_list.h"
+#undef DR_PIPE_SETUP
+    fprintf(stderr, "\n");
+}
+#undef DR_PIPE_FN
+#endif
+#ifdef DR_STATE_CHECK
+#define STATE_USED(name) poison_used_##name++
+#else
+#define STATE_USED(name)
+#endif
+#ifdef DR_HELP_POISON
+#define HELP_USED(name) poison_used_##name++
+#else
+#define HELP_USED(name)
+#endif
+
 // --- The set-up wrappers (game task) and stubs (second core) -------------
 
 // Saving the set-up state into a job and loading it from one: the fields of
@@ -482,6 +509,7 @@ __attribute__((unused)) static void no_list(void) {
     void __wrap_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2) {        \
         if (helping != NULL) {                                                  \
             HELP_POISON();                                                      \
+            HELP_USED(name);                                                    \
             JOB_LOAD(helping, name, );                                          \
             return;                                                             \
         }                                                                       \
@@ -498,6 +526,7 @@ __attribute__((unused)) static void no_list(void) {
     void c1_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2) {            \
         dr_job* const job = drawing; /* volatile: read once */                  \
         FULL_FOR_CHECK(job)                                                     \
+        STATE_USED(name);                                                       \
         JOB_LOAD(job, name, c1_);                                               \
     }
 #include "dr_pipe_list.h"
@@ -601,15 +630,17 @@ __attribute__((unused)) static int help_one(void) {
         if (!clear) {
             continue;
         }
+        // Saved before the job is taken, so the second core does not wait
+        // for the copy. If the job is gone, the wait puts back the same.
+        if (!help_saved) {
+            DR_STATE_SAVE(&help_state, );
+            help_saved = 1;
+        }
         atomic_store(&game_job, j + 1);
         int expect = JOB_QUEUED;
         if (!atomic_compare_exchange_strong(&ST(c), &expect, JOB_GAME)) {
             atomic_store(&game_job, 0);
             continue;
-        }
-        if (!help_saved) {
-            DR_STATE_SAVE(&help_state, );
-            help_saved = 1;
         }
         helping = c;
         c->orig(c->block, JOB_V(c));
@@ -1260,6 +1291,7 @@ static void enter(void) {
 #endif
 #ifdef DR_POISON
             poison_init();
+            atexit(poison_used_report);
 #endif
         }
     }
