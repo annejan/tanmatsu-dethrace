@@ -405,6 +405,17 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    the committed list keeps them (a superset is safe, a smaller one needs
    its own proof).
    App: debug 0x1e5f10 (5% free), release 0x1bc0e0.
+   Checked again from new build folders: the bench chains are the same
+   as the bench track's own tree (320x200 62365cf6, 640x480 07a7ae5e,
+   500 cockpit frames 62ac8fb7, in dethrace_pipe and dethrace_present);
+   flip=300 in dethrace_present differs in frame 300 only. The join's
+   hooks run: with the frame-start wait and the fills' touch both taken
+   out of dr_pipe.c, the present check finds 399 writes inside the back
+   buffer (the indent fills). With only one of them taken out it finds
+   none: the other wait comes first. hosttest.sh printed the last 24
+   result lines, and a trap run's site lines pushed the "trap:" summary
+   out; it now prints the summary, the number of sites and the failing
+   ones.
 
 ## Lessons for the skill
 
