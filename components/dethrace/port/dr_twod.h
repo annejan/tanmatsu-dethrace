@@ -32,9 +32,13 @@
 // buffer, no room) the game waits for the queued jobs and draws at once,
 // as before (DR_TWOD_SYNC). The other functions that write pixels in this
 // file wait first too (the sheared, scaled and doubled copies).
-// DR_DEFER_CHECK (host test, port/dr_pipe.c): each job is also drawn at
+// DR_DEFER_CHECK (host test, port/dr_pipe.c; its weak dr_pipe_defer_ref()
+// is set only there): each job is also drawn at
 // once, the original way, into copies of the buffers; after the jobs have
-// drawn, the buffers must equal the copies.
+// drawn, the buffers must equal the copies. Negative controls (HOST_CFLAGS):
+// -DDR_TWOD_NEG (the dim job takes the next shade row: the check must find
+// differences) and -DDR_TWOD_TRAPNEG (DimRectangle() draws at once while
+// jobs are queued: tools/pipe_trap.py must find exact faults).
 #pragma once
 
 #include <stdint.h>
@@ -105,7 +109,8 @@ static void dr_dim_draw(void* data) {
     dr_dim_draw_at(data, 0);
 }
 
-#ifdef DR_DEFER_CHECK
+// The DR_DEFER_CHECK references: dr_pipe_defer_ref() is weak, set only in
+// that host build (the flag goes to dr_pipe.c alone), so this file tests it.
 typedef struct {
     br_pixelmap* pm;
     int          l, t, r, b, k;
@@ -117,9 +122,16 @@ static void dr_dim_ref(void* ctx, long dc, long dz) {
     pm.pixels          = (char*)pm.pixels + dc;
     DimRectangle_upstream(&pm, c->l, c->t, c->r, c->b, c->k);
 }
-#endif
 
 void DimRectangle(br_pixelmap* pPixelmap, int pLeft, int pTop, int pRight, int pBottom, int pKnock_out_corners) {
+#ifdef DR_TWOD_TRAPNEG
+    // Negative control for tools/pipe_trap.py: draws at once, without a
+    // wait, while jobs are queued: exact faults in DimRectangle_upstream().
+    if (dr_pipe_twod_on && dr_pipe_twod_on(pPixelmap->pixels)) {
+        DimRectangle_upstream(pPixelmap, pLeft, pTop, pRight, pBottom, pKnock_out_corners);
+        return;
+    }
+#endif
     dr_dim_job* j = dr_pipe_twod_data ? dr_pipe_twod_data(pPixelmap->pixels, sizeof(*j)) : NULL;
     if (j == NULL) {
         DR_TWOD_SYNC(pPixelmap->pixels);
@@ -133,13 +145,16 @@ void DimRectangle(br_pixelmap* pPixelmap, int pLeft, int pTop, int pRight, int p
     j->right       = pRight;
     j->bottom      = pBottom;
     j->knock       = pKnock_out_corners;
+#ifndef DR_TWOD_NEG
     memcpy(j->table, (tU8*)gDepth_shade_table->pixels + gDepth_shade_table->row_bytes * gDim_amount, 256);
-#ifdef DR_DEFER_CHECK
+#else
+    // Negative control for DR_DEFER_CHECK: the next shade row.
+    memcpy(j->table, (tU8*)gDepth_shade_table->pixels + gDepth_shade_table->row_bytes * (gDim_amount + 1), 256);
+#endif
     if (dr_pipe_defer_ref) {
         dr_dim_ref_ctx r = {pPixelmap, pLeft, pTop, pRight, pBottom, pKnock_out_corners};
         dr_pipe_defer_ref("dim", dr_dim_ref, &r, gBack_screen, gDepth_buffer);
     }
-#endif
     dr_pipe_queue(dr_dim_draw, sizeof(*j));
 }
 #endif  // DR_TWOD_DISPLAYS
@@ -235,7 +250,6 @@ static void dr_copy_draw(void* data) {
     }
 }
 
-#ifdef DR_DEFER_CHECK
 typedef struct {
     int          masked;
     br_pixelmap *d, *s;
@@ -260,9 +274,6 @@ static void dr_copy_ref(void* ctx, long dc, long dz) {
         dr_copy_ref_ctx r = {masked_, pDest, pSource, ref_dx, ref_dy, pSource_x, pSource_y, ref_w, ref_h}; \
         dr_pipe_defer_ref("copy", dr_copy_ref, &r, gBack_screen, gDepth_buffer);                          \
     }
-#else
-#define DR_COPY_REF(masked_)
-#endif
 
 // Upstream's clipping, then a job (or upstream's function at once).
 void DRPixelmapRectangleMaskedCopy(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pDest_y, br_pixelmap* pSource,
@@ -376,14 +387,12 @@ static void dr_strip_draw(void* data) {
     CopyStripImage_upstream(&j->dest, j->dx, j->ox, j->dy, j->oy, j->src, j->sx, j->sy, j->w, j->h);
 }
 
-#ifdef DR_DEFER_CHECK
 static void dr_strip_ref(void* ctx, long dc, long dz) {
     (void)dz;
     dr_strip_job j = *(dr_strip_job*)ctx;
     j.dest.pixels  = (char*)j.dest.pixels + dc;
     dr_strip_draw(&j);
 }
-#endif
 
 void CopyStripImage(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pOffset_x, br_int_16 pDest_y, br_int_16 pOffset_y,
                     tS8* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_uint_16 pWidth, br_uint_16 pHeight) {
@@ -395,12 +404,10 @@ void CopyStripImage(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pOffset_x, 
         return;
     }
     *j = (dr_strip_job){*pDest, pDest_x, pOffset_x, pDest_y, pOffset_y, pSource_x, pSource_y, pWidth, pHeight, pSource};
-#ifdef DR_DEFER_CHECK
     if (dr_pipe_defer_ref) {
         dr_strip_job r = *j;
         dr_pipe_defer_ref("strip", dr_strip_ref, &r, gBack_screen, gDepth_buffer);
     }
-#endif
     dr_pipe_queue(dr_strip_draw, sizeof(*j));
 }
 #endif  // DR_TWOD_GRAPHICS

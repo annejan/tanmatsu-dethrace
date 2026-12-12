@@ -1531,6 +1531,7 @@ static int           dc_valid;  // the copies hold everything queued so far
 static unsigned      dc_head;   // head when they did
 static unsigned      dc_mark;   // 1 + the job to compare after, 0 for none
 static const char*   dc_name;   // of the last line drawn into the copies
+static char          dc_seq[64];  // the first letters of the jobs drawn into them
 #define DC_MARGIN 1024
 
 static void dc_report(void) {
@@ -1544,7 +1545,20 @@ static void dc_compare(void) {
     dc_compared++;
     if (memcmp(dc_c, dc_copy_c, dc_cs) != 0 || memcmp(dc_z, dc_copy_z, dc_zs) != 0) {
         if (dc_differ++ < 10) {
-            fprintf(stderr, "defer check: the buffers differ after a %s job\n", dc_name);
+            size_t i = 0;
+            while (i < dc_cs && dc_c[i] == dc_copy_c[i]) {
+                i++;
+            }
+            const int in_c = i < dc_cs;
+            if (!in_c) {
+                i = 0;
+                while (i < dc_zs && dc_z[i] == dc_copy_z[i]) {
+                    i++;
+                }
+            }
+            fprintf(stderr, "defer check: the buffers differ after a %s job (jobs %s), first at %s byte %zu: %u, copy %u\n",
+                    dc_name, dc_seq, in_c ? "colour" : "depth", i, in_c ? dc_c[i] : dc_z[i],
+                    in_c ? dc_copy_c[i] : dc_copy_z[i]);
         }
     }
 }
@@ -1600,9 +1614,15 @@ void dr_pipe_defer_ref(const char* name, void (*ref)(void* ctx, long dc, long dz
         memcpy(dc_copy_z, dc_z, dc_zs);
         dc_valid = 1;
         dc_head  = atomic_load(&head);
+        dc_seq[0] = 0;
     }
     dc_refs[name[0] == 'l']++;
     dc_name = name;
+    const size_t sl = strlen(dc_seq);
+    if (sl + 2 < sizeof(dc_seq)) {
+        dc_seq[sl]     = name[0] == 'l' && name[1] == 'i' && name[4] == '2' ? 'L' : name[0];
+        dc_seq[sl + 1] = 0;
+    }
     ref(ctx, (long)(dc_copy_c - dc_c), (long)(dc_copy_z - dc_z));
 }
 
