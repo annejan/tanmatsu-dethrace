@@ -13,7 +13,10 @@
 # outside a render call; the rest share a page with one). A fault that is
 # not exact is stepped over (one instruction with the page open) instead
 # of flushed, so the window up to the first flush stays watched. Resolve
-# with addr2line -f. Used for build 23 (port/dr_pipe_sync.h) and 36x
+# with addr2line -f. With -DTRAP_STEP_ALL (for dr_pipe.c) an exact fault is
+# stepped over too, and a place is told apart by its first two callers: one
+# run lists every place, not only the first of each window (the pictures are
+# then wrong). Used for build 23 (port/dr_pipe_sync.h) and 36x
 # (dr_pipe_lazy()). The PC test build runs it with PIPE_SCAN=pipe_trap.py
 # (tools/host/README.md).
 #
@@ -251,7 +254,14 @@ static void trap_handler(int sig, siginfo_t* si, void* ctx) {
     void* bt[8];
     const int nb = backtrace(bt, 8);
     int k;
+#ifdef TRAP_STEP_ALL
+    // Every place, by its two first callers too: a shared copy loop
+    // (memcpy) shows each caller.
+    const uintptr_t c0 = nb > 3 ? (uintptr_t)bt[3] : 0, c1 = nb > 4 ? (uintptr_t)bt[4] : 0;
+    for (k = 0; k < nsites && !(sites[k].rip == rip && sites[k].caller[0] == c0 && sites[k].caller[1] == c1); k++) {}
+#else
     for (k = 0; k < nsites && sites[k].rip != rip; k++) {}
+#endif
     if (k == nsites && nsites < 256) {
         nsites++;
         sites[k].rip = rip;
@@ -259,7 +269,14 @@ static void trap_handler(int sig, siginfo_t* si, void* ctx) {
     }
     if (k < 256) { sites[k].n++; sites[k].exact += exact; sites[k].alone += alone; sites[k].ro += exact && ro; sites[k].lazy += exact && depth == 0; }
     trap_faults++;
+#ifdef TRAP_STEP_ALL
+    // -DTRAP_STEP_ALL: an exact fault does not flush either, so one run
+    // finds every place, not only the first in each window. The picture is
+    // then wrong (the game draws before the queued jobs): for the list only.
+    if (nstep < 8) {
+#else
     if (!exact && nstep < 8) {
+#endif
         const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
         step_pages[nstep++] = a & ~(pg - 1);
         mprotect((void*)(a & ~(pg - 1)), pg, PROT_READ | PROT_WRITE);
