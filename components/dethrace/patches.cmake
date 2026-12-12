@@ -152,3 +152,13 @@ dr_patched_copy(src/DETHRACE/common/spark.c
     "int DrawLine3D(br_vector3* start, br_vector3* end, br_pixelmap* pScreen, br_pixelmap* pDepth_buffer, br_pixelmap* shade_table) {\n    DR_PIPE_SYNC"
     "    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)"
     "    DR_PIPE_SYNC\n    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)")
+
+# --- S3 (sound) -------------------------------------------------------------
+
+# S3's random numbers through dr_s3_rand() (port/dr_s3_rand.h): rand() as
+# upstream, but a generator of its own in a bench race (port/dr_bench.c), so
+# sounds take no numbers from the game's rand().
+dr_patched_copy(src/S3/s3.c
+    "#include \"s3.h\"" "#include \"s3.h\"\n#include \"dr_s3_rand.h\""
+    "return rand() %" "return dr_s3_rand() %"
+    "return (double)rand() *" "return (double)dr_s3_rand() *")
