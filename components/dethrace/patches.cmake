@@ -166,6 +166,11 @@ dr_patched_copy(src/DETHRACE/common/spark.c
     "    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)"
     "    DR_PIPE_SYNC\n    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)")
 
+# gCosine_array one float longer: an angle of exactly pi/2 reads element 64,
+# past the end (port/dr_cosine.h). It stays 0, cos(pi/2).
+dr_patched_copy(src/DETHRACE/common/graphics.c
+    "float gCosine_array[64]" "#include \"dr_cosine.h\"\nextern float gCosine_array[64] DR_COSINE_65")
+
 # --- S3 (sound) -------------------------------------------------------------
 
 # S3's random numbers through dr_s3_rand() (port/dr_s3_rand.h): rand() as

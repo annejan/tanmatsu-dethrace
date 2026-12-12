@@ -175,8 +175,6 @@ quits. The results are `bench_<tag>.txt` and `bench_<tag>.csv` in
   folder. The ELF name is `host`.
 - When the clock stalls, the PC build prints the stack.
 
-Measured on the PC (2026-12-12, 600 measured frames, race 0, seed 1):
-
 | Check | Result |
 |---|---|
 | Two runs of `dethrace`, 320x200 | same hash in all 731 frames (chain `62365cf6`) |
@@ -211,11 +209,53 @@ order in which the faces are drawn, and where faces meet at equal depth
 the order decides the pixel. Since the fix (`port/dr_prep_order.h`) the
 groups are in the order of each material's first face in the model.
 
-The check on the PC: `tools/host/padmalloc.c`, preloaded, pads every
-malloc by a few bytes (`PAD_SEED`), so the same game runs with another
-layout. Its comment shows how to run it.
+The check on the PC: `DR_HEAP_SHUFFLE=<n>` (n not 0) runs the same game
+with another heap layout for each n (`tools/host/host_extra.c`; the
+game's `malloc` and `calloc` are wrapped in every PC binary). Before one
+call in four, it allocates a dummy block of 16 to 4096 bytes, and half
+of those first free the dummy before them, so later blocks fill holes of
+random sizes. Unset or 0, it changes nothing. For example:
 
-Measured on the PC (2026-12-12, 600 measured frames, race 0, seed 1):
+```
+DR_HEAP_SHUFFLE=1 DR_BENCH="frames=600" HOST_HIRES=0 tools/host/hosttest.sh <build dir>/build/dethrace shuf1 83
+```
+
+`tools/host/padmalloc.c`, preloaded, does the same by padding every
+malloc by a few bytes (`PAD_SEED`). Its comment shows how to run it.
+
+Measured with `DR_HEAP_SHUFFLE` (2026-12-12, 600 measured frames, race
+0, seed 1). "Before" is the tree without the `prepmesh.c` and
+`graphics.c` patches:
+
+| Check | Result |
+|---|---|
+| Before, `dethrace` 320x200, shuffle 0, 1 and 2 (negative control) | chains `62365cf6`, `33b21447`, `8cca1339`. Shuffle 1 changes 236 of 731 frames (37 countdown, among them 2 and 18; 66 outside; 133 cockpit), shuffle 2 changes 605 |
+| Before, `dethrace` 640x480, shuffle 0 and 1 | chains `07a7ae5e` and `edd19707`: 487 frames differ |
+| After, `dethrace` 320x200 with shuffle 0, 1 and 2, `dethrace_pipe` with 3, `dethrace_present` with 4 | chain `22edbbfe` in all |
+| After, 640x480, `dethrace` with shuffle 0 and 1, `dethrace_pipe` with 2 | chain `45715068` in all |
+| After, `DR_PIPE_CHECK` (shuffle 0, 320x200; shuffle 1, 640x480) | chains `22edbbfe`, `45715068`; `0 differ` |
+| After, `DR_HELP_CHECK` (shuffle 0, 320x200; shuffle 2, 640x480) | chains `22edbbfe`, `45715068`; `0 differ`, `0 changed a pixel outside` |
+| After, AddressSanitizer (its own allocator, so another layout again), `dethrace` 320x200 and `dethrace_pipe` 640x480 with shuffle 1 | chains `22edbbfe` and `45715068`, no report. Before: chain `5bd0b3cb`, and the `gCosine_array` report below |
+
+With shuffle 1 the frames that differ are single frames, not a run from
+one frame to the end: the game state is the same, only some pixels
+change. With shuffle 2 the race itself went another way: every frame
+from 139 on differs, and the bench counted 110 sounds against 136. The
+order of the face groups is also the order in which the game's collision
+code (`ModelPickBox()`, `finteray.c`) collects a model's faces, up to a
+maximum. Since the fix every shuffle gives 136 sounds and the same chain.
+
+AddressSanitizer found one read outside an object in the bench race:
+`DoInstruments()` (`displays.c`) reads `gCosine_array[64]`, one float
+past the end of the table, when the tacho needle's angle is 0. On the
+badge the next variable is `gColourValues[0]`, never written, so the
+read gave 0, the right value (cos(pi/2)); on the PC it read the low half
+of a pointer. The patched `graphics.c` makes the table 65 floats with the
+last one 0 (`port/dr_cosine.h`). It changed no frame of the bench race
+on the PC (the chains with and without it are the same at 320x200 and
+640x480) and changes nothing on the badge, where the read already gave 0.
+
+Measured with `PAD_SEED` (2026-12-12, 600 measured frames, race 0, seed 1):
 
 | Check | Result |
 |---|---|

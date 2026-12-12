@@ -11,6 +11,11 @@
 // few bytes (a different layout, the same game), the bench race's chain
 // changed; with the ranks below it is the same for every padding.
 //
+// The game's collision code walks the same groups (ModelPickBox() in
+// finteray.c collects a model's faces in group order, up to a maximum), so
+// on the PC one heap layout also changed the race itself (docs/bench.md,
+// "Heap layout").
+//
 // Here a face's material is ranked by the first face of the model that
 // uses it. The groups are the same, in an order that comes from the model
 // alone.

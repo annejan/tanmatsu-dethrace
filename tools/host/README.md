@@ -94,7 +94,8 @@ run the tests in parallel.
    It makes the same parts as the badge's "second core's drawing objects"
    section:
    - It adds `host_extra.c` and `port/dr_token.c` to `dethrace`, with
-     `-Wl,--wrap=BrTokenSize`, as on the badge.
+     `-Wl,--wrap=BrTokenSize`, as on the badge, and `-Wl,--wrap=malloc`
+     and `-Wl,--wrap=calloc` for the heap shuffle.
    - It runs `tools/gen_pipe_list.py` on the patched set-up and drawing
      files.
    - It compiles `dr_pipe.c` with pentprim's own include folders,
@@ -213,8 +214,10 @@ binary must give the same hash in every frame; so must `dethrace`,
 the tree without it (another `git worktree`, its own build folder) and
 compare the chains of the same options there and here.
 The chain must also be the same with another heap layout:
-`tools/host/padmalloc.c`, preloaded, pads every malloc (`PAD_SEED`; its
-comment shows how to run it, `docs/bench.md`, "Heap layout").
+`DR_HEAP_SHUFFLE=<n>` (n not 0) puts dummy blocks of random sizes between
+the game's allocations, a different layout for each n (`host_extra.c`,
+`docs/bench.md`, "Heap layout"). `tools/host/padmalloc.c`, preloaded, pads
+every malloc instead (`PAD_SEED`; its comment shows how to run it).
 
 ## Check modes
 
@@ -362,6 +365,9 @@ from the same source. These are the differences, and why they are there:
   frame. The SDL platform still shows the picture.
 - `x87_slow_adds` is defined in `tools/host/host_extra.c`, which also
   prints it at exit. On the badge, `port/dr_os.c` defines it.
+- The game's `malloc` and `calloc` are wrapped (`-Wl,--wrap`) by the heap
+  shuffle in `tools/host/host_extra.c`. Without `DR_HEAP_SHUFFLE` the
+  wraps call the real ones and change nothing.
 - The bench mode's wraps (`DoMainMenuScreen`, `DoSelectRace`,
   `DoGridPosition`, `DoRace`, `CyclePollKeys`, `EnsurePaletteUp`,
   `AudioBackend_PlaySample`, `AudioBackend_SoundIsPlaying`,

@@ -10,6 +10,9 @@
 # core's drawing objects"): keep the two in step.
 
 target_sources(dethrace PRIVATE ${DR_HOST}/host_extra.c)
+# The heap shuffle (DR_HEAP_SHUFFLE, host_extra.c): the game's malloc and
+# calloc go through it. dethrace_pipe and dethrace_present copy this.
+target_link_options(dethrace PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc)
 # BrTokenSize() in a table, as on the badge (port/dr_token.c; its check mode
 # DR_TOKEN_CHECK comes through HOST_CFLAGS). Before the copy of dethrace's
 # link options to dethrace_pipe below.
