@@ -41,6 +41,7 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `lazy` | 1 | 0: each car shadow's scene waits for core 1 at its end, as before (`port/dr_pipe.c`, `dr_pipe_lazy()`) |
 | `bands` | 1 | 0: no band sessions; while the game core waits, it only helps with whole triangles (`port/dr_pipe.c`, "Bands"). 2: band sessions only when the game core waits for the whole queue (a render call's end), not when it waits for room in a full queue |
 | `defer` | 1 | 0: the RGB565 conversion of every frame on the game core, as before build 33 |
+| `inactive` | 1 | 0: `MungePedestrians()` writes a far pedestrian's active flag every frame, as upstream (`port/dr_peds.h`); 1: only when it changes. The other half of that change, the position next to the actor pointer, has no switch: build with `-DDR_PEDS_OLD_LAYOUT` for upstream's layout |
 | `dump` | none | a frame number; that frame's 8-bit picture goes to `dump_<N>.raw` (8 bytes: row bytes and height, int32; then the pixels). Up to 4 |
 | `lag` | 0 | microseconds the second core waits before each job: shows whether a picture depends on how far behind it is |
 | `fputest` | 0 | seconds of an FPU self-test on core 1 before the race (port/dr_fputest.c); its line goes to `bench.txt` |

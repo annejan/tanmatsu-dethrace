@@ -51,6 +51,8 @@ extern int dr_pipe_no_lazy __attribute__((weak));
 extern int dr_pipe_no_bands __attribute__((weak));
 extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
+// Option inactive (port/dr_peds.c; declared in port/dr_peds.h).
+extern int dr_ped_always_store;
 
 #include <math.h>
 #include <stdarg.h>
@@ -289,6 +291,8 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_bands) dr_pipe_no_bands = n == 0 ? 1 : n == 2 ? 2 : 0;  // see port/dr_pipe.c
         } else if (strcmp(tok, "defer") == 0) {
             if (&dr_present_no_defer) dr_present_no_defer = !n;
+        } else if (strcmp(tok, "inactive") == 0) {
+            dr_ped_always_store = !n;
         } else if (strcmp(tok, "view") == 0) {
             B.view = val[0];
         } else {

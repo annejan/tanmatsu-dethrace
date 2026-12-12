@@ -191,6 +191,20 @@ dr_patched_copy(src/DETHRACE/common/graphics.c
     "        RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world)"
     "        DR_PIPE_LAZY(RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world))")
 
+# MungePedestrians() with fewer cache lines (port/dr_peds.h): a
+# pedestrian's position next to its actor pointer, and a far pedestrian's
+# active flag written only when it changes (bench option inactive=). The
+# check mode DR_PEDS_CHECK hashes the pedestrians at DR_PEDS_FRAME().
+dr_patched_copy(src/DETHRACE/dr_types.h
+    "#include \"brender.h\"" "#include \"brender.h\"\n#include \"dr_peds.h\""
+    "// @0x48\n    tPlayer_ID murderer" "// @0x48\n    DR_PED_POS\n    tPlayer_ID murderer"
+    "// @0x90\n    br_vector3 pos" "// @0x90\n    DR_PED_OLD_POS")
+dr_patched_copy(src/DETHRACE/common/pedestrn.c
+    "max_distance)) {\n                the_pedestrian->active = 0"
+    "max_distance)) {\n                DR_PED_FAR(the_pedestrian)"
+    "    gVesuvians_last_time = gVesuvians_this_time"
+    "    DR_PEDS_FRAME() gVesuvians_last_time = gVesuvians_this_time")
+
 # --- S3 (sound) -------------------------------------------------------------
 
 # S3's random numbers through dr_s3_rand() (port/dr_s3_rand.h): rand() as

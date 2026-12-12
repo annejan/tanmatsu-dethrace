@@ -188,6 +188,10 @@ list(APPEND dr_common ${GEN}/src/DETHRACE/common/graphics.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_cosine.h ${GEN}/src/DETHRACE/common/dr_cosine.h COPYONLY)
 endif()
+# The patched pedestrn.c and dr_types.h: port/dr_peds.h (from the port
+# folder, an include folder of the component).
+list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/pedestrn.c)
+list(APPEND dr_common ${GEN}/src/DETHRACE/common/pedestrn.c)
 set(dr_pcall ${GEN}/src/DETHRACE/pc-all/allsys.c ${D}/src/DETHRACE/pc-all/allnet.c)
 set(dr_main ${D}/src/DETHRACE/main.c)
 dr_glob(dr_s3 ${D}/src/S3)
@@ -217,8 +221,10 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     configure_file(${GEN}/harness/version.h.new ${GEN}/harness/version.h COPYONLY)
 endif()
 
+# The patched dr_types.h (patches.cmake, port/dr_peds.h) in front of the
+# original, for the game and the port.
 set(dr_game_inc
-    ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd
+    ${GEN}/src/DETHRACE ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd
     ${D}/src/smackw32/include ${D}/src/harness/include ${D}/src/S3/include)
 set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include ${D}/lib/inih)
 
@@ -227,6 +233,7 @@ set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include
 set(port_srcs
     ${P}/dr_tanmatsu.c
     ${P}/dr_bench.c
+    ${P}/dr_peds.c
     ${P}/dr_fputest.c
     ${P}/dr_platform.c
     ${P}/dr_present.c
@@ -311,7 +318,7 @@ dr_target("${dr_main}" "${dr_game_inc};${br_common_inc}" "${br_defs};DETHRACE_FI
 
 # Port files that include engine headers are built against them, with the
 # port's own warnings.
-set(port_inc ${D}/lib/stb/include ${D}/src/harness/include ${D}/src/S3/include ${br_common_inc} ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd)
+set(port_inc ${D}/lib/stb/include ${D}/src/harness/include ${D}/src/S3/include ${br_common_inc} ${GEN}/src/DETHRACE ${D}/src/DETHRACE ${D}/src/DETHRACE/common ${D}/src/DETHRACE/pd)
 foreach(f ${port_srcs})
     set(opts -std=gnu17 -O2)
     foreach(i ${port_inc})

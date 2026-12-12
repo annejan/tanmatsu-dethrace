@@ -615,6 +615,70 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    texture sizes (the same draw loops with other arguments).
    App: release 0x1be0a0 (13% free), debug 0x1e7df0 (5% free).
    Badge: to do, bench bands=1 against bands=0 (A, B, A, B), then bands=2.
+39b. (not yet on the badge) MungePedestrians() with fewer cache lines
+   (port/dr_peds.h, port/dr_peds.c; branch core0-hot). First where the
+   game core's time goes in the race.
+   Badge profile of build 35 (core 0, debug, the waits taken out):
+   BrMatrix34Inverse 6.5% (soft double in ROM: 42 __muldf3, 28
+   __adddf3/__subdf3, 2 __divdf3 call sites, 13 __truncdfsf2 a call),
+   MungePedestrians 5.1%, BRender's state copies about 6%
+   (StateCopyFromStored, StateCopy, StateCopyToStored, the primitive
+   state's stateCopy and renderBegin), then the triangle set-ups and the
+   capture. By source file: matrix34.c 9.1%, pedestrn.c 5.9%, car.c 3.5%,
+   finteray.c 2.3%.
+   PC, callgrind on dethrace_pipe over the bench race (game thread,
+   MainGameLoop): about 4.4 M instructions a frame without SDL's swap and
+   palette; outside RenderAFrame() only about 0.3 M (the car physics 116 k,
+   MungePedestrians 35 k, of which the loop over the far pedestrians 13
+   k). 74 of the 97 BrMatrix34Inverse calls a frame come from
+   StaticCacheUpdate_PerModel, inside the scenes.
+   So: inside the scenes core 1 is the limit (5.4 ms "full" a frame), and
+   less game-core work there comes back only where core 1 starves. The
+   inverse cache of build 36/37 saved about 1% of core 0 there and
+   measured nothing. Outside the scenes core 1 idles, and there the
+   largest single item is MungePedestrians, which is cache misses, not
+   instructions: 813 far pedestrians a frame, 13 k instructions on the PC,
+   about 2 ms on the badge.
+   The change, the same values in memory at every point: the position
+   moves next to the actor pointer (one 128-byte line of the array for
+   most pedestrians, 1.66 to 1.22 on average), and a far pedestrian's
+   active flag is written only when it is not 0 already (81 such stores in
+   the whole bench race instead of 594598, so the lines stay clean and
+   need no write-back). Bench option inactive=0 writes the flag every
+   frame, as upstream; the layout has no switch (-DDR_PEDS_OLD_LAYOUT).
+   PC cache model (callgrind --cache-sim, D1 64 KB 64-byte lines, LL 256
+   KB 128-byte lines, plain dethrace, MungePedestrians only, 731
+   frames): LL read misses 1584901 to 1395459 (2168 to 1909 a frame),
+   stores 619593 to 25076, D1 write misses 152383 to 4258; instructions
+   9366570 to 11714016 (+3.2 k a frame: the flag and the switch are read
+   now). The cache model counts no write-backs: those were about one
+   128-byte line per far pedestrian a frame, now none. So about 36% fewer
+   line transfers in the loop; the gain on the badge is not known.
+   PC, from new build folders: bench chains 22edbbfe at 320x200
+   (dethrace, dethrace_pipe, dethrace_present, inactive=0 too, with
+   DR_HEAP_SHUFFLE=7 as on the old tree) and 45715068 at 640x480
+   (dethrace_pipe, dethrace_present). New check DR_PEDS_CHECK: a hash of
+   every field of every pedestrian, by name, after each MungePedestrians().
+   Upstream's layout with inactive=0 and the new one with inactive=1 or 0:
+   chain a357ff2d over 731 frames, 594598 far tests. Negative control
+   DR_PEDS_NEG (the flag never cleared): chain a45f55eb, but the picture
+   chain stays 22edbbfe: the pictures of the bench race do not show this
+   flag, so the picture chain alone was no proof here. HOST_KEYS (the
+   replay, menus, an aborted race): the check build runs it (6531 frames),
+   present check 7603 frames, 0 differ, 0 inside. Pipe check 100236
+   compared, 0 differ; help check 11505 batches, 0 differ, 0 outside;
+   wait check 31522 waits, 0 changed; defer check 369 compared, 0 differ;
+   trap 529919 faults, 52 sites, 0 exact.
+   Badge build: release 0x1bd570 (13% free); the 56 objects that include
+   dr_types.h all take the patched copy (ninja -t deps), and dr_peds.c
+   asserts the size 0xe4 and the position at the actor + 4 on riscv32.
+   To measure: bench inactive=1 against inactive=0 (A B A B), and this
+   build against build 38 (the layout).
+   Not done, with the reasons: an exact integer BrMatrix34Inverse (the
+   double steps kept as unpacked integers, about 2 times fewer cycles) is
+   possible but 80% of its calls are inside the scenes; the physics' soft
+   double (CalcForce, MultiRayCheckSingleFace) is upstream's own double
+   math, below 1% each.
 
 ## Lessons for the skill
 
@@ -837,3 +901,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   row check finds it. Source: port/dr_band.h, DR_BAND_CHECK in
   port/dr_pipe.c (build 39x). Badge: not yet. Belongs: symptoms.md
   (slow), diagnostics.md.
+- A loop that is cheap on the PC can be slow on the badge: MungePedestrians
+  runs 13 k instructions a frame on the PC and takes about 2 ms (5% of the
+  game core) on the badge, all PSRAM cache misses over a 220 KB array. Find
+  such loops in the badge profile, count their lines with callgrind's cache
+  model (128-byte lines), and cut lines: move the fields the loop reads
+  together, and do not store a value that is already there (a clean line
+  needs no write-back). The picture hash did not see a broken flag here;
+  a hash of the struct's fields by name, which does not depend on the
+  layout, did. Source: port/dr_peds.h, port/dr_peds.c (build 39x). Badge:
+  not yet. Belongs: symptoms.md (slow), diagnostics.md.
