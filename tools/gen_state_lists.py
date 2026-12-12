@@ -302,6 +302,10 @@ def run(fn, n):
         m.write(base, bytes(rnd.randrange(256) for _ in range(0x50000 if base == TAB else 1 << 20)))
     regions = []
     for g in GLOBALS:
+        if 'c1_' + g not in cpu.syms:
+            # No c1_ code uses it (the linker dropped the copy, as in a
+            # build with the lists): nothing to watch.
+            continue
         a0, a1, size = cpu.addr(g), cpu.addr('c1_' + g), lay[g]['size']
         regions.append((g, a0, a1, size, bytemap(lay[g]['leaves'], size)))
     st = m.st
