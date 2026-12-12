@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Debug builds only: trace the heap for the heap map (main/heapmap.c).
+# make build SDKCONFIG_DEFAULTS="sdkconfigs/general;sdkconfigs/tanmatsu;sdkconfigs/heapmap"
+#   BUILD=<folder> SDKCONFIG=<file>
+CONFIG_HEAP_TRACING_STANDALONE=y
+CONFIG_HEAP_TRACING_STACK_DEPTH=4
+# Callers need frame pointers on RISC-V (else the depth is forced to 0).
+CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
+# A hash map of the records: a free finds its record without a walk.
+CONFIG_HEAP_TRACE_HASH_MAP=y

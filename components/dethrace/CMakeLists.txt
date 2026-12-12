@@ -235,6 +235,7 @@ set(port_srcs
     ${P}/dr_bench.c
     ${P}/dr_peds.c
     ${P}/dr_fputest.c
+    ${P}/dr_mem.c
     ${P}/dr_platform.c
     ${P}/dr_present.c
     ${P}/dr_input.c

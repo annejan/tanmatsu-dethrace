@@ -32,6 +32,7 @@
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
 #include "dr_sdcache.h"
+#include "heapmap.h"
 
 static const char TAG[] = "main";
 
@@ -123,6 +124,7 @@ static bool exists(const char* path) {
 }
 
 void app_main(void) {
+    heapmap_start();
     const bool crashed = tpk_crashlog_pending();
 
     esp_err_t res = nvs_flash_init();
@@ -170,6 +172,7 @@ void app_main(void) {
         stdout = game_log;
     }
 #endif
+    heapmap_dump_later(DR_DATA_DIR "/heapmap.txt");
     esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);
 
     // The build stamp changes at every link: it names the build of this log.

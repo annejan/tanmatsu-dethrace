@@ -715,6 +715,25 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    game's own initialised data 138 KB), and at run time the heap takes
    about 145 KB more (48 KB internal free in a race).
 
+40. The game's small blocks in PSRAM (port/dr_mem.c): gAllocator.allocate
+   (common/drmem.c) asks heap_caps_malloc(MALLOC_CAP_SPIRAM) first, then
+   upstream's DRStdlibAllocate(). Found with a heap map (main/heapmap.c,
+   sdkconfigs/heapmap: heap tracing from app_main, the internal blocks in
+   use 55 s later with 4 callers each, to /sd/dethrace/heapmap.txt). In a
+   bench race the internal heap held 1806 blocks, 201 KB, of which
+   DRStdlibAllocate 102.5 KB (1398 blocks: ESP-IDF puts a malloc() of up to
+   CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, 512 bytes, in internal RAM) and
+   BrStdlibAllocate 8.3 KB; the rest ESP-IDF, the BSP, audio, USB and the
+   display tasks. After: 613 blocks, 101 KB; 142 KB free (was 36 KB).
+   Badge bench, 256 KB cache, A B A B against build 39, chain 98f89783:
+   20.00 and 19.99 fps outside, 17.77 and 17.79 cockpit; build 39 20.06
+   and 20.04, 17.86 and 17.85. So the blocks cost 0.3 to 0.4% from PSRAM.
+   The heap map: callers need CONFIG_ESP_SYSTEM_USE_FRAME_POINTER on
+   RISC-V (else the depth is forced to 0); with frame pointers the debug
+   build does not fit the app slot, so the map build uses the release
+   config. Heap tracing stalls the cores: the panel blinks light blue
+   (the human saw it): warn before such a build runs.
+
 ## Lessons for the skill
 
 - pdMS_TO_TICKS(n) is 0 for n below one tick (10 ms at the default

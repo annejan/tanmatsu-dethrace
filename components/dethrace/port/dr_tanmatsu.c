@@ -46,6 +46,7 @@ extern unsigned long      dr_pipe_clears, dr_pipe_clears_queued;
 #include "tpk_display.h"
 #include "tpk_profiler.h"
 #include "tpk_sdlog.h"
+#include "dr_mem.h"
 
 static const char TAG[] = "dethrace";
 
@@ -283,6 +284,7 @@ void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
         ESP_LOGW(TAG, "No sound");
     }
     dr_input_start();
+    dr_mem_psram_first();
 
     BaseType_t res = xTaskCreatePinnedToCoreWithCaps(game_task, "dr-game", GAME_STACK_SIZE, NULL, 5, &game_handle, 0,
                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

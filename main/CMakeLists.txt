@@ -3,6 +3,7 @@
 idf_component_register(
 	SRCS
 		"main.c"
+		"heapmap.c"
 	PRIV_REQUIRES
 		esp_app_format
 		fatfs
