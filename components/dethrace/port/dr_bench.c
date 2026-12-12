@@ -53,6 +53,7 @@
 #ifdef ESP_PLATFORM
 #include "dr_tanmatsu.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #else
@@ -296,7 +297,12 @@ static void arm(void) {
         }
     }
     B.end = B.warmup + B.frames;
+#ifdef ESP_PLATFORM
+    // In PSRAM: about 32 KB for 600 frames, written once a frame.
+    B.rec = heap_caps_calloc((size_t)B.end, sizeof(frame_t), MALLOC_CAP_SPIRAM);
+#else
     B.rec = calloc((size_t)B.end, sizeof(frame_t));
+#endif
     if (B.rec == NULL) {
         blog("no memory for %d frames: no bench", B.end);
         return;
