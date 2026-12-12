@@ -367,6 +367,44 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    Version 0.1.0 = build 32 (tag v0.1.0, 04538eb). Release build and the
    CI binary played on the badge ("perfect race", "played great").
    App repository: Nicolai-Electronics/app-repository#291, checks green.
+33. (not yet on the badge) Branch speed: five speed tracks on main, merged
+   one at a time. statecopy (core 1 gets only the set-up fields its
+   drawing reads, port/dr_state_lists.h), frame (the frame's depth fills
+   as core-1 call jobs; BrTokenSize in a table), present (the 8-bit to
+   RGB565 conversion of RenderAFrame()'s swap on core 1, task dr-present,
+   priority 5), zpt (the unlit perspective scan line by hand,
+   port/dr_zpt_fast.h), bench (an unattended race with a hash chain of
+   its pictures, docs/bench.md).
+   Join: frame and present both wrapped RenderAFrame, BrPixelmapFill and
+   BrPixelmapRectangleFill. One wrap each now, in dr_pipe.c; it calls
+   dr_present_frame() (waits for the last conversion at the frame's start)
+   and dr_present_write() (waits if the fill hits the back buffer) in
+   dr_present.c first, then queues the depth fill or calls the real one.
+   The conversion is waited for before the frame queues anything, and the
+   ring is empty between frames, so the two core-1 tasks never run at the
+   same time and nothing writes the back buffer while it is converted.
+   PC, all from new build folders at 320x200: pipe check 522 k compared,
+   0 differ; help check 0 differ, 0 outside (HC_NEG: 112 differ); state
+   check 2.53 M, 0 differ, every list used but ZPTI_NOCHEAT (STATE_NEG:
+   459 differ and a fault); wait check 0 of 175 k changed (WAIT_NEG:
+   100 k changed); clear check 5982 fills, 0 differ, 0 changed (WRITENEG:
+   all 5976 changed); token check 3.1 M calls, 0 differ; zpt check 10.9 M
+   lines, 0 differ; tools/zpt_test as expected; present check with the
+   HOST_KEYS scenario 7270 frames, 0 differ, 0 faults (NEG_FRAME and
+   NOWAIT: 4460 differ, 4630 inside); trap 0 exact (TRAPNEG: exact faults
+   in dethrace_pipe and in dethrace_present, with the present check on).
+   Bench, frames=600: dethrace, dethrace_pipe twice and dethrace_present
+   give chain 62365cf6, the same as the bench track alone (its own tree
+   and build); 640x480 07a7ae5e and 500 cockpit frames 62ac8fb7, the same
+   as the bench alone; flip=300 differs from frame 300 only. The four
+   speed tracks change no pixel on the PC.
+   Found: tools/pipe_trap.py no longer built on speed (its anchors had
+   moved in statecopy's dr_pipe.c); fixed, and a fault outside its
+   buffers now goes on to present_check.c's handler. gen_state_lists.py
+   on the merged ELF drops 13 work.tsl words from the ZPT_NOCHEAT list;
+   the committed list keeps them (a superset is safe, a smaller one needs
+   its own proof).
+   App: debug 0x1e5f10 (5% free), release 0x1bc0e0.
 
 ## Lessons for the skill
 
@@ -509,4 +547,19 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   `TypeKey()`, input.c:819): change the engine's key map after it loads
   instead. Source: dr_input.c `__wrap_LoadKeyMapping` (review finding).
   Badge: not yet. Belongs: input.md.
-
+- `-Wl,--wrap=sym` allows one `__wrap_sym`. Two branches that each wrap
+  the same function link alone and fail together. Keep one wrapper and
+  call the other side through weak hooks. A weak undefined reference does
+  not pull an object out of a static library: the hooked file must be
+  linked for another reason (here dr_platform.c calls it). Source:
+  port/dr_pipe.c, port/dr_present.c (build 33). Badge: not yet. Belongs:
+  scaffold.md.
+- Check tools that patch a source by text (find an anchor, insert code)
+  break when another branch moves that code. After a merge, build and run
+  every check mode, not only the game. Source: tools/pipe_trap.py (build
+  33). Badge: no. Belongs: diagnostics.md.
+- A deterministic bench with a hash of every picture proves a set of
+  speed changes end to end: build the tree without them in its own
+  folder, run the same options in both, and compare the chains. Source:
+  port/dr_bench.c, docs/bench.md (build 33). Badge: not yet. Belongs:
+  diagnostics.md.
