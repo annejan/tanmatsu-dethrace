@@ -11,6 +11,12 @@
 # with addr2line -f. Used for build 23 (port/dr_pipe_sync.h). The PC test
 # build runs it with PIPE_SCAN=pipe_trap.py (tools/host/README.md).
 #
+# The frame's depth fills, queued outside a render call (dr_pipe.c): only
+# the depth buffer is protected then, and an access to its pages outside the
+# buffer is stepped over (one instruction with the page open) instead of
+# flushed, so the window up to the first flush stays watched. alone= counts
+# the faults while a fill was the only job queued.
+#
 # python3 tools/pipe_trap.py <host copy of dr_pipe.c>
 import sys
 p = sys.argv[1]
@@ -30,10 +36,16 @@ rep(anchor, r'''
 #include <unistd.h>
 #include <execinfo.h>
 static atomic_int go;
-typedef struct { uintptr_t lo, hi, xlo, xhi; } trap_region;
+// step: the queued depth clear's region. An access to its pages outside
+// the buffer does not flush: the page is opened for one instruction (the
+// CPU's trap flag) and closed again, so the rest of the window stays
+// watched.
+typedef struct { uintptr_t lo, hi, xlo, xhi; int step; } trap_region;
 static trap_region regions[8];
 static int nregions, trapped;
-static struct { uintptr_t rip; uintptr_t caller[4]; unsigned long n, exact; } sites[256];
+static struct { uintptr_t rip; uintptr_t caller[4]; unsigned long n, exact, alone; } sites[256];
+static uintptr_t step_pages[8];
+static int nstep;
 static int nsites;
 static unsigned long trap_faults;
 static struct { uintptr_t caller[5]; unsigned long n; } flush_sites[256];
@@ -54,10 +66,16 @@ static void unprotect_all(void) {
     nregions = 0;
     trapped = 0;
 }
+static br_pixelmap* trap_only;  // the queued depth clear: protect only its buffer
 static void protect_now(void) {
     const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
     uintptr_t xs[2][2] = {{(uintptr_t)work.colour.base, (uintptr_t)work.colour.base + (uintptr_t)work.colour.stride_b * work.colour.height},
                           {(uintptr_t)work.depth.base, (uintptr_t)work.depth.base + (uintptr_t)work.depth.stride_b * work.depth.height}};
+    if (trap_only != NULL) {
+        xs[0][0] = (uintptr_t)trap_only->pixels;
+        xs[0][1] = xs[0][0] + (uintptr_t)trap_only->row_bytes * trap_only->height;
+        xs[1][0] = xs[1][1] = 0;
+    }
     for (int k = 0; k < 2; k++) {
         if (xs[k][0] == 0 || xs[k][1] <= xs[k][0]) continue;
         int have = 0;
@@ -65,19 +83,29 @@ static void protect_now(void) {
         if (have || nregions == 8) continue;
         trap_region* r = &regions[nregions++];
         r->xlo = xs[k][0]; r->xhi = xs[k][1];
+        r->step = trap_only != NULL;
         r->lo = r->xlo & ~(pg - 1); r->hi = (r->xhi + pg - 1) & ~(pg - 1);
         mprotect((void*)r->lo, r->hi - r->lo, PROT_NONE);
         trapped = 1;
     }
 }
 static void flush(void);
+static void depth_clear_job(void* dst, void* w, void* h, void* colour);
+static void depth_fill_job(void* dst, void* w, void* h, void* colour);
 static void trap_handler(int sig, siginfo_t* si, void* ctx) {
     const uintptr_t a = (uintptr_t)si->si_addr;
     int inside = -1;
     for (int i = 0; i < nregions; i++) if (a >= regions[i].lo && a < regions[i].hi) inside = i;
     if (inside < 0) { signal(SIGSEGV, SIG_DFL); return; }
-    const int exact = a >= regions[inside].xlo && a < regions[inside].xhi;
+    int exact = 0, step = 1;
+    for (int i = 0; i < nregions; i++) {
+        if (a >= regions[i].xlo && a < regions[i].xhi) exact = 1;
+        if (a >= regions[i].lo && a < regions[i].hi && !regions[i].step) step = 0;
+    }
     const uintptr_t rip = (uintptr_t)((ucontext_t*)ctx)->uc_mcontext.gregs[16] /* REG_RIP */;
+    // Only the depth clear queued: the jobs from tail to head.
+    const unsigned qt = atomic_load(&tail), qh = atomic_load(&head);
+    const int alone = qh - qt == 1 && (jobs[qt % DR_PIPE_JOBS].call == depth_clear_job || jobs[qt % DR_PIPE_JOBS].call == depth_fill_job);
     void* bt[8];
     const int nb = backtrace(bt, 8);
     int k;
@@ -87,9 +115,25 @@ static void trap_handler(int sig, siginfo_t* si, void* ctx) {
         sites[k].rip = rip;
         for (int j = 0; j < 4; j++) sites[k].caller[j] = j + 3 < nb ? (uintptr_t)bt[j + 3] : 0;
     }
-    if (k < 256) { sites[k].n++; sites[k].exact += exact; }
+    if (k < 256) { sites[k].n++; sites[k].exact += exact; sites[k].alone += alone; }
     trap_faults++;
+    if (!exact && step && nstep < 8) {
+        const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
+        step_pages[nstep++] = a & ~(pg - 1);
+        mprotect((void*)(a & ~(pg - 1)), pg, PROT_READ | PROT_WRITE);
+        ((ucontext_t*)ctx)->uc_mcontext.gregs[17] /* REG_EFL */ |= 0x100;
+        return;
+    }
     flush();
+}
+static void step_handler(int sig, siginfo_t* si, void* ctx) {
+    (void)sig, (void)si;
+    const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
+    if (trapped) {
+        for (int i = 0; i < nstep; i++) mprotect((void*)step_pages[i], pg, PROT_NONE);
+    }
+    nstep = 0;
+    ((ucontext_t*)ctx)->uc_mcontext.gregs[17] /* REG_EFL */ &= ~0x100;
 }
 static void trap_report(void) {
     fprintf(stderr, "trap: %lu faults, %lu calls queued, trap_report at %p\n", trap_faults, dr_pipe_calls, (void*)&trap_report);
@@ -97,7 +141,7 @@ static void trap_report(void) {
         fprintf(stderr, "flush site n=%lu callers %p %p %p %p %p\n", flush_sites[k].n, (void*)flush_sites[k].caller[0],
                 (void*)flush_sites[k].caller[1], (void*)flush_sites[k].caller[2], (void*)flush_sites[k].caller[3], (void*)flush_sites[k].caller[4]);
     for (int k = 0; k < nsites; k++)
-        fprintf(stderr, "trap site %p n=%lu exact=%lu callers %p %p %p %p\n", (void*)sites[k].rip, sites[k].n, sites[k].exact,
+        fprintf(stderr, "trap site %p n=%lu exact=%lu alone=%lu callers %p %p %p %p\n", (void*)sites[k].rip, sites[k].n, sites[k].exact, sites[k].alone,
                 (void*)sites[k].caller[0], (void*)sites[k].caller[1], (void*)sites[k].caller[2], (void*)sites[k].caller[3]);
 }
 static void trap_install(void) {
@@ -105,6 +149,10 @@ static void trap_install(void) {
     sa.sa_sigaction = trap_handler;
     sa.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigaction(SIGSEGV, &sa, NULL);
+    struct sigaction st = {0};
+    st.sa_sigaction = step_handler;
+    st.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigaction(SIGTRAP, &st, NULL);
     atexit(trap_report);
 }
 
@@ -152,6 +200,15 @@ rep('''    atomic_store(&head, h + 1);
         wake_worker();
     }''', '''    atomic_store(&head, h + 1);
     protect_now();''', 2)
+
+# The queued depth fills (RenderAFrame's): protect only the depth buffer,
+# not the colour buffer the game draws the sky into meanwhile.
+rep('''    const int queued = push_call(job,''', '''    trap_only = dst;
+    const int queued = push_call(job,''')
+rep('''    if (queued) {
+        dr_pipe_clears_queued++;''', '''    trap_only = NULL;
+    if (queued) {
+        dr_pipe_clears_queued++;''')
 
 # Install once.
 rep('''        ready = start_worker() ? 1 : -1;''', '''        ready = start_worker() ? 1 : -1;

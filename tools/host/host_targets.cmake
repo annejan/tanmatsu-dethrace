@@ -83,8 +83,9 @@ if(dr_rpath)
 endif()
 # The game task's half (the wrap list in the badge's CMakeLists.txt): each
 # set-up stops the triangle function once it is done, and the render calls
-# mark where triangles may be queued.
+# mark where triangles may be queued. RenderAFrame, BrPixelmapRectangleFill
+# and BrPixelmapFill: the frame's depth clears are queued too.
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
-        BrZbModelRender BrDbModelRender)
+        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill)
     target_link_options(dethrace_pipe PRIVATE "-Wl,--wrap=${sym}")
 endforeach()

@@ -30,6 +30,8 @@ extern unsigned long      dr_pipe_helped;
 extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
 extern unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
 extern unsigned long long dr_pipe_wait_full_us, dr_pipe_wait_sync_us, dr_pipe_inside_us;
+extern unsigned long long dr_pipe_clear_us;
+extern unsigned long      dr_pipe_clears, dr_pipe_clears_queued;
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_system.h"
@@ -221,6 +223,16 @@ static void heartbeat_task(void* arg) {
                      (dr_pipe_wait_full_us - last_full) / 1000.0f / f, (dr_pipe_wait_sync_us - last_sync) / 1000.0f / f,
                      ((dr_pipe_wait_us - last_wait) - (dr_pipe_wait_full_us - last_full) - (dr_pipe_wait_sync_us - last_sync)) / 1000.0f / f,
                      (dr_pipe_inside_us - last_inside) / 1000.0f / f);
+            // The depth buffer fills (port/dr_pipe.c): their time, and how
+            // many of them core 1 did.
+            static unsigned long long last_clear_us;
+            static unsigned long      last_clears, last_queued;
+            ESP_LOGI(TAG, "depth fills: %.2f ms a frame, %lu fills, %lu of them on core 1",
+                     (dr_pipe_clear_us - last_clear_us) / 1000.0f / f, dr_pipe_clears - last_clears,
+                     dr_pipe_clears_queued - last_queued);
+            last_clear_us = dr_pipe_clear_us;
+            last_clears   = dr_pipe_clears;
+            last_queued   = dr_pipe_clears_queued;
             last_full   = dr_pipe_wait_full_us;
             last_sync   = dr_pipe_wait_sync_us;
             last_inside = dr_pipe_inside_us;

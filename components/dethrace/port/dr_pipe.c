@@ -35,6 +35,8 @@
 // everything outside BrZbSceneRender*() and BrZbModelRender(): the
 // wrappers below wait for the queue to empty when the outermost of them
 // returns, before the game touches the picture or the depth buffer itself.
+// The one exception: the depth buffer fills of RenderAFrame() are queued
+// outside a render call too (see "The frame's depth clears" below).
 //
 // DR_PIPE_CHECK (host test): no second thread. Every few triangles are
 // drawn both ways, the original way and through the copy, on copies of
@@ -206,6 +208,14 @@ static atomic_uint game_job;
 static atomic_int  sleeping;
 static int         depth;  // nesting of the wrapped render calls
 static int         ready;
+
+// The game's depth buffer (graphics.c), whose fills are queued, and its
+// back screen.
+extern br_pixelmap* gDepth_buffer;
+extern br_pixelmap* gBack_screen;
+void __real_BrPixelmapRectangleFill(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_int_32 w, br_int_32 h,
+                                    br_uint_32 colour);
+void __real_BrPixelmapFill(br_pixelmap* dst, br_uint_32 colour);
 
 // The job being filled by the game task's capture, or drawn by the second
 // core's copy.
@@ -601,6 +611,167 @@ static void wait_for(unsigned until) {
     }
     DR_STATE_LOAD(&saved, );
 }
+#elif defined(DR_CLEAR_CHECK)
+// Host test of the queued depth fills: no second thread. When a fill is
+// queued, the real fill also runs at once on the same buffer, as without
+// the queue, and its result is kept; then the buffer is put back. At the
+// next wait (in or at the end of the scene), the queued jobs are drawn
+// twice from the same buffers: in order with the queued fill, and without
+// it from the kept result. The colour and depth buffers must come out the
+// same. The depth buffer must also be unchanged between the fill and the
+// wait: nothing wrote it while the fill was queued (pipe_trap.py also
+// finds reads).
+static void           depth_clear_job(void* dst, void* w, void* h, void* colour);
+static void           depth_fill_job(void* dst, void* w, void* h, void* colour);
+static void           depth_effect_job(void* a, void* b, void* c, void* d);
+static unsigned long  cc_clears, cc_frames, cc_skipped, cc_differ, cc_touched;
+static unsigned long  cc_whole_frames, cc_whole_differ;  // of them, the mirror's fill
+static dr_call_fn*    cc_kind;
+static unsigned       cc_job;  // 1 + the queued fill's job number, 0 for none
+static uint8_t *      cc_ref_z, *cc_snap_z, *cc_snap_c, *cc_out_c, *cc_out_z;
+static uint8_t *      cc_z, *cc_c;  // the depth buffer and the back screen
+static size_t         cc_zs, cc_cs;
+static double         cc_fill_ns;
+
+static void cc_report(void) {
+    fprintf(stderr,
+            "clear check: %lu fills queued, %lu frames compared both ways (%lu of them mirror fills), %lu skipped, "
+            "%lu differ (%lu mirror fills), %lu with the depth buffer changed while the fill was queued; a fill "
+            "took %.1f us on average\n",
+            cc_clears, cc_frames, cc_whole_frames, cc_skipped, cc_differ, cc_whole_differ, cc_touched,
+            cc_clears ? cc_fill_ns / cc_clears / 1000.0 : 0.0);
+}
+
+static size_t cc_size(const br_pixelmap* pm) {
+    const long rb = pm->row_bytes < 0 ? -(long)pm->row_bytes : pm->row_bytes;
+    return (size_t)rb * pm->height;
+}
+
+// Before a fill is queued: the unqueued result, kept; the buffer as it
+// was.
+static void cc_before(dr_call_fn* job, br_pixelmap* dst, br_int_32 w, br_int_32 h, br_uint_32 colour) {
+    if (cc_ref_z == NULL) {
+        cc_ref_z  = malloc(1 << 22);
+        cc_snap_z = malloc(1 << 22);
+        cc_snap_c = malloc(1 << 22);
+        cc_out_c  = malloc(1 << 22);
+        cc_out_z  = malloc(1 << 22);
+        atexit(cc_report);
+    }
+    cc_z  = (uint8_t*)dst->pixels;
+    cc_zs = cc_size(dst);
+    cc_c  = (uint8_t*)gBack_screen->pixels;
+    cc_cs = cc_size(gBack_screen);
+    if (dst->row_bytes < 0 || gBack_screen->row_bytes < 0 || cc_zs > (1u << 22) || cc_cs > (1u << 22)) {
+        cc_z = NULL;
+        return;
+    }
+    memcpy(cc_snap_z, cc_z, cc_zs);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    if (job == depth_fill_job) {
+        __real_BrPixelmapFill(dst, colour);
+    } else {
+        __real_BrPixelmapRectangleFill(dst, 0, 0, w, h, colour);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    cc_kind = job;
+    cc_fill_ns += (t1.tv_sec - t0.tv_sec) * 1e9 + (t1.tv_nsec - t0.tv_nsec);
+    memcpy(cc_ref_z, cc_z, cc_zs);
+    memcpy(cc_z, cc_snap_z, cc_zs);
+}
+
+static void cc_queued(void) {
+    cc_clears++;
+    if (cc_z != NULL) {
+        cc_job = atomic_load(&head);  // 1 + the job just queued
+    } else {
+        cc_skipped++;
+    }
+}
+
+static int cc_inside(const void* p, const uint8_t* base, size_t size) {
+    return (const uint8_t*)p >= base && (const uint8_t*)p < base + size;
+}
+
+static void cc_draw_all(unsigned t, unsigned h, unsigned skip) {
+    for (unsigned i = t; i != h; i++) {
+        if (i + 1 != skip) {
+            draw_job(&jobs[i % DR_PIPE_JOBS]);
+        }
+    }
+}
+
+static void wake_worker(void) {
+}
+
+static int64_t now_us(void) {
+    return 0;
+}
+
+static int start_worker(void) {
+    jobs = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
+    return jobs != NULL;
+}
+
+static void wait_for(unsigned until) {
+    (void)until;
+    const unsigned t = atomic_load(&tail), h = atomic_load(&head);
+    if (t == h) {
+        return;
+    }
+    const unsigned clear = cc_job;
+    int            both  = clear != 0 && (int)(clear - 1 - t) >= 0 && (int)(h - clear) >= 0;
+    if (both) {
+        cc_job = 0;
+        if (memcmp(cc_z, cc_snap_z, cc_zs) != 0 && cc_touched++ < 10) {
+            fprintf(stderr, "clear check: the depth buffer changed while the clear was queued\n");
+        }
+        // Both ways only when every job draws into these two buffers.
+        for (unsigned i = t; i != h && both; i++) {
+            const dr_job* j = &jobs[i % DR_PIPE_JOBS];
+            if (j->call == depth_clear_job || j->call == depth_fill_job) {
+                both = j->arg[0] == gDepth_buffer;
+            } else if (j->call == depth_effect_job) {
+                both = cc_inside(((br_pixelmap*)j->arg[0])->pixels, cc_c, cc_cs) &&
+                       ((br_pixelmap*)j->arg[1])->pixels == (void*)cc_z;
+            } else if (j->call != NULL) {
+                both = 0;
+            } else {
+                both = cc_inside(j->cbase, cc_c, cc_cs) && cc_inside(j->zbase, cc_z, cc_zs);
+            }
+        }
+        if (!both) {
+            cc_skipped++;
+        }
+    }
+    if (both) {
+        memcpy(cc_snap_c, cc_c, cc_cs);
+        cc_draw_all(t, h, 0);  // queued: the clear in its place
+        memcpy(cc_out_c, cc_c, cc_cs);
+        memcpy(cc_out_z, cc_z, cc_zs);
+        memcpy(cc_c, cc_snap_c, cc_cs);
+        memcpy(cc_z, cc_ref_z, cc_zs);
+        cc_draw_all(t, h, clear);  // not queued: the clear done before
+        cc_frames++;
+        cc_whole_frames += cc_kind == depth_fill_job;
+        if (memcmp(cc_out_c, cc_c, cc_cs) != 0 || memcmp(cc_out_z, cc_z, cc_zs) != 0) {
+            cc_whole_differ += cc_kind == depth_fill_job;
+            if (cc_differ++ < 10) {
+                fprintf(stderr, "clear check: a frame of %u jobs differs\n", h - t);
+            }
+            memcpy(cc_c, cc_out_c, cc_cs);
+            memcpy(cc_z, cc_out_z, cc_zs);
+        }
+    } else {
+        cc_draw_all(t, h, 0);
+    }
+    for (unsigned i = t; i != h; i++) {
+        atomic_store(&job_st[i % DR_PIPE_JOBS], JOB_DONE);
+    }
+    atomic_store(&wnext, h);
+    atomic_store(&tail, h);
+}
 #elif !defined(DR_PIPE_CHECK)
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  wake = PTHREAD_COND_INITIALIZER;
@@ -693,13 +864,12 @@ void dr_pipe_sync(void) {
     dr_pipe_wait_sync_us += dr_pipe_wait_us - before;
 }
 
-// Inside a render call: the second core calls fn after the triangles queued
-// so far, and the game task goes on. For the game's own drawing that uses
-// nothing the game task changes meanwhile. Returns 0, and the caller calls
-// fn itself, outside a render call or without the second core.
-static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
+// The second core calls fn after the jobs queued so far, and the game task
+// goes on. Returns 0, and the caller calls fn itself, without the second
+// core. queue_call() and queue_depth_clear() say when it may be used.
+static int push_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
 #ifndef DR_PIPE_CHECK
-    if (depth == 0 || ready <= 0) {
+    if (ready <= 0) {
         return 0;
     }
     const unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
@@ -728,6 +898,17 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
 #endif
 }
 
+// Inside a render call: the second core calls fn after the triangles queued
+// so far, and the game task goes on. For the game's own drawing that uses
+// nothing the game task changes meanwhile. Returns 0, and the caller calls
+// fn itself, outside a render call or without the second core.
+static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
+    if (depth == 0) {
+        return 0;
+    }
+    return push_call(fn, a, b, c, d);
+}
+
 // The fog or darkness pass (depth.c, every frame): on the second core, after
 // the scene's opaque triangles. It reads the depth effect settings, the
 // shade tables and the two buffers; the game task changes none of them
@@ -745,6 +926,99 @@ void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
     if (!queue_call(depth_effect_job, render, depth_buffer, camera, camera_to_world)) {
         __real_DepthEffect(render, depth_buffer, camera, camera_to_world);
     }
+}
+
+// The frame's depth clears on the second core. RenderAFrame() (graphics.c)
+// fills the depth buffer with 0xFFFF before the sky and the scenes, and
+// again before the mirror's scene (the mirror uses the same buffer): 128000
+// bytes each at 320x200, on the game task while the second core is idle.
+// Here each fill is a call job instead, queued outside a render call. The
+// scene's triangles come after it in the ring, help_one() takes no job
+// after a call, and every flush waits for it. Until the scene the game
+// draws only into the colour buffer (the indent fills and the sky):
+// tools/pipe_trap.py protects the depth buffer while a fill is queued.
+// Only these fills are queued: of the depth buffer, whole or from 0,0,
+// inside RenderAFrame() and outside a render call. RenderAFrame() is
+// wrapped to know that, and flushes at its end, so nothing stays queued
+// past it. DR_CLEAR_CHECK (host test): the queued fill against the fill
+// done at once, both ways on the same frame (see wait_for() there).
+static int in_frame;
+// Time of the fills and their number, on whichever core did them: the
+// heartbeat (port/dr_tanmatsu.c).
+unsigned long long dr_pipe_clear_us;
+unsigned long      dr_pipe_clears, dr_pipe_clears_queued;
+
+// The frame's clear: BrPixelmapRectangleFill(dst, 0, 0, w, h, colour).
+static void depth_clear_job(void* dst, void* w, void* h, void* colour) {
+    const int64_t start = now_us();
+#ifdef DR_CLEAR_NEG
+    h = (void*)((intptr_t)h - 1);  // negative control: one row too few
+#endif
+    __real_BrPixelmapRectangleFill(dst, 0, 0, (br_int_32)(intptr_t)w, (br_int_32)(intptr_t)h,
+                                   (br_uint_32)(uintptr_t)colour);
+    dr_pipe_clear_us += now_us() - start;
+}
+
+// The mirror's: BrPixelmapFill(dst, colour).
+static void depth_fill_job(void* dst, void* w, void* h, void* colour) {
+    (void)w, (void)h;
+    const int64_t start = now_us();
+#ifndef DR_CLEAR_NEG
+    __real_BrPixelmapFill(dst, (br_uint_32)(uintptr_t)colour);
+#else
+    // Negative control: one row too few.
+    const br_pixelmap* pm = dst;
+    __real_BrPixelmapRectangleFill(dst, -pm->origin_x, -pm->origin_y, pm->width, pm->height - 1,
+                                   (br_uint_32)(uintptr_t)colour);
+#endif
+    dr_pipe_clear_us += now_us() - start;
+}
+
+// Queues the fill job (or runs it, without the second core) if dst is the
+// depth buffer, in the frame, outside a render call. Returns 0 otherwise:
+// the caller fills.
+static int depth_fill(dr_call_fn* job, br_pixelmap* dst, br_int_32 w, br_int_32 h, br_uint_32 colour) {
+    if (!in_frame || depth != 0 || dst != gDepth_buffer) {
+        return 0;
+    }
+    dr_pipe_clears++;
+#ifdef DR_CLEAR_CHECK
+    cc_before(job, dst, w, h, colour);
+#endif
+    const int queued = push_call(job, dst, (void*)(intptr_t)w, (void*)(intptr_t)h, (void*)(uintptr_t)colour);
+    if (queued) {
+        dr_pipe_clears_queued++;
+#ifdef DR_CLEAR_CHECK
+        cc_queued();
+#endif
+#ifdef DR_CLEAR_TRAPNEG
+        (void)*(volatile uint8_t*)dst->pixels;  // negative control for pipe_trap.py: a read while queued
+#endif
+        return 1;
+    }
+    job(dst, (void*)(intptr_t)w, (void*)(intptr_t)h, (void*)(uintptr_t)colour);
+    return 1;
+}
+
+void __wrap_BrPixelmapRectangleFill(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_int_32 w, br_int_32 h,
+                                    br_uint_32 colour) {
+    if (x != 0 || y != 0 || !depth_fill(depth_clear_job, dst, w, h, colour)) {
+        __real_BrPixelmapRectangleFill(dst, x, y, w, h, colour);
+    }
+}
+
+void __wrap_BrPixelmapFill(br_pixelmap* dst, br_uint_32 colour) {
+    if (!depth_fill(depth_fill_job, dst, 0, 0, colour)) {
+        __real_BrPixelmapFill(dst, colour);
+    }
+}
+
+void __real_RenderAFrame(int pDepth_mask_on);
+void __wrap_RenderAFrame(int pDepth_mask_on) {
+    in_frame = 1;
+    __real_RenderAFrame(pDepth_mask_on);
+    in_frame = 0;
+    flush();
 }
 
 #ifdef DR_PIPE_CHECK
