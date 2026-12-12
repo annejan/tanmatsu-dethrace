@@ -174,7 +174,7 @@ set(br_defs BASED_FLOAT=1 BASED_FIXED=0 PARANOID=1 BR_ENDIAN_LITTLE=1 BR_ENDIAN_
 
 dr_glob(dr_common ${D}/src/DETHRACE/common)
 # The patched copies of allsys.c (DR_REPLAY_BYTES), depth.c (port/dr_depth.h)
-# and spark.c (port/dr_pipe_sync.h): patches.cmake.
+# and spark.c (port/dr_spark.h): patches.cmake.
 list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/spark.c)
 list(APPEND dr_common ${GEN}/src/DETHRACE/common/spark.c)
 list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/depth.c)

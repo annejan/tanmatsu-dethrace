@@ -46,6 +46,10 @@
 // outside a render call too (see "The frame's depth clears" below), and
 // the car shadows' scenes do not wait at their end (dr_pipe_lazy()).
 //
+// A job can also be a call: the fog pass, the frame's depth fills, and the
+// game's own drawing of smoke and lines with copies of its inputs
+// (dr_pipe_data(), port/dr_spark.h).
+//
 // DR_PIPE_CHECK (host test): no second thread. Every few triangles are
 // drawn both ways, the original way and through the copy, on copies of
 // the colour and depth buffers, and compared.
@@ -61,6 +65,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dr_pipe_sync.h"
 #include "priminfo.h"
 #include "fpsetup.h"
 #include "fpwork.h"
@@ -1048,6 +1053,111 @@ static void wait_for(unsigned until) {
     atomic_store(&wnext, h);
     atomic_store(&tail, h);
 }
+#elif defined(DR_DEFER_CHECK)
+// Host test of the game's own drawing as jobs (dr_pipe_data(),
+// port/dr_spark.h): no second thread; the jobs are drawn in order at each
+// wait. Before each job is queued, the game draws the same at once, the
+// original way (upstream's SmokeLine() and DrawLine2D() with the globals as
+// they are then), into copies of the screen's and the depth buffer's pixels:
+// dr_pipe_defer_ref(). The copies start equal to the buffers with every job
+// queued before drawn. When the jobs are drawn, after the game task has gone
+// on, the buffers must equal the copies right after the last job whose
+// lines went into them. A job queued after anything else (a triangle, the
+// fog) starts new copies. The copies have a margin around the pixels:
+// SmokeLine() reads a few depth values outside a row.
+static unsigned long dc_refs[2], dc_queued, dc_unchecked, dc_compared, dc_differ, dc_skipped;
+static uint8_t *     dc_copy_c, *dc_copy_z;
+static uint8_t *     dc_c, *dc_z;  // the copied parts of the buffers
+static size_t        dc_cs, dc_zs;
+static int           dc_valid;  // the copies hold everything queued so far
+static unsigned      dc_head;   // head when they did
+static unsigned      dc_mark;   // 1 + the job to compare after, 0 for none
+static const char*   dc_name;   // of the last line drawn into the copies
+#define DC_MARGIN 1024
+
+static void dc_report(void) {
+    fprintf(stderr,
+            "defer check: %lu smoke lines and %lu lines drawn at once into the copies, %lu jobs queued, %lu compared, "
+            "%lu differ, %lu not compared (%lu too big)\n",
+            dc_refs[0], dc_refs[1], dc_queued, dc_compared, dc_differ, dc_unchecked, dc_skipped);
+}
+
+static void dc_compare(void) {
+    dc_compared++;
+    if (memcmp(dc_c, dc_copy_c, dc_cs) != 0 || memcmp(dc_z, dc_copy_z, dc_zs) != 0) {
+        if (dc_differ++ < 10) {
+            fprintf(stderr, "defer check: the buffers differ after a %s job\n", dc_name);
+        }
+    }
+}
+
+static void wake_worker(void) {
+}
+
+static int64_t now_us(void) {
+    return 0;
+}
+
+static int start_worker(void) {
+    jobs      = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
+    dc_copy_c = malloc(1 << 22);
+    dc_copy_z = malloc(1 << 22);
+    atexit(dc_report);
+    return jobs != NULL && dc_copy_c != NULL && dc_copy_z != NULL;
+}
+
+static void wait_for(unsigned until) {
+    (void)until;
+    const unsigned t = atomic_load(&tail), h = atomic_load(&head);
+    for (unsigned i = t; i != h; i++) {
+        draw_job(&jobs[i % DR_PIPE_JOBS]);
+        atomic_store(&job_st[i % DR_PIPE_JOBS], JOB_DONE);
+        if (dc_mark != 0 && i + 1 == dc_mark) {
+            dc_compare();
+            dc_mark = 0;
+        }
+    }
+    atomic_store(&wnext, h);
+    atomic_store(&tail, h);
+    dc_valid = 0;
+}
+
+void dr_pipe_defer_ref(const char* name, void (*ref)(void* ctx, long dc, long dz), void* ctx,
+                       struct br_pixelmap* screen, struct br_pixelmap* depth) {
+    uint8_t*     c  = (uint8_t*)screen->pixels - DC_MARGIN;
+    uint8_t*     z  = (uint8_t*)depth->pixels - DC_MARGIN;
+    const size_t cs = (size_t)screen->row_bytes * (screen->base_y + screen->height) + 2 * DC_MARGIN;
+    const size_t zs = (size_t)depth->row_bytes * depth->height + 2 * DC_MARGIN;
+    if (!dc_valid || atomic_load(&head) != dc_head || c != dc_c || z != dc_z) {
+        wait_for(atomic_load(&head));  // compares the last copies, if a job is due
+        dc_c  = c;
+        dc_z  = z;
+        dc_cs = cs;
+        dc_zs = zs;
+        if (screen->row_bytes <= 0 || depth->row_bytes <= 0 || cs > (1u << 22) || zs > (1u << 22)) {
+            dc_skipped++;
+            return;
+        }
+        memcpy(dc_copy_c, dc_c, dc_cs);
+        memcpy(dc_copy_z, dc_z, dc_zs);
+        dc_valid = 1;
+        dc_head  = atomic_load(&head);
+    }
+    dc_refs[name[0] == 'l']++;
+    dc_name = name;
+    ref(ctx, (long)(dc_copy_c - dc_c), (long)(dc_copy_z - dc_z));
+}
+
+// After dr_pipe_queue() has queued the job (head is 1 + its number).
+static void dc_after_queue(void) {
+    dc_queued++;
+    if (dc_valid && atomic_load(&head) == dc_head + 1) {
+        dc_head = dc_mark = atomic_load(&head);
+    } else {
+        dc_unchecked++;
+        dc_valid = 0;
+    }
+}
 #elif !defined(DR_PIPE_CHECK)
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  wake = PTHREAD_COND_INITIALIZER;
@@ -1298,6 +1408,85 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
         return 0;
     }
     return push_call(fn, a, b, c, d);
+}
+
+// --- The game's own drawing as jobs (port/dr_spark.h) -------------------
+//
+// A job's inputs are copied into a ring of bytes, since the game task goes
+// on and changes them. The game task hands out room from pay_head; the
+// second core gives it back in order (pay_done) once the job is drawn. A
+// job's room is in one piece: one that does not fit before the end of the
+// ring starts at its beginning. In PSRAM on the badge, as the jobs.
+#ifndef DR_PIPE_DATA
+#define DR_PIPE_DATA 16384
+#endif
+static unsigned char* pay;
+static unsigned       pay_head;  // game task: bytes handed out, ever
+static unsigned       pay_open;  // the room handed out last
+static atomic_uint    pay_done;  // second core: bytes given back, ever
+unsigned long         dr_pipe_data_jobs;
+
+static void data_job(void* fn, void* data, void* end, void* unused) {
+    (void)unused;
+    ((void (*)(void*))fn)(data);
+    atomic_store(&pay_done, (unsigned)(uintptr_t)end);
+}
+
+void* dr_pipe_data(unsigned size) {
+#ifdef DR_PIPE_CHECK
+    (void)size;
+    return NULL;
+#else
+    if (ready <= 0 || depth == 0 || size > DR_PIPE_DATA) {
+        return NULL;
+    }
+    if (pay == NULL) {
+#ifdef ESP_PLATFORM
+        pay = heap_caps_malloc(DR_PIPE_DATA, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        pay = malloc(DR_PIPE_DATA);
+#endif
+        if (pay == NULL) {
+            return NULL;
+        }
+    }
+    unsigned start = pay_head;
+    if (start % DR_PIPE_DATA + size > DR_PIPE_DATA) {
+        start += DR_PIPE_DATA - start % DR_PIPE_DATA;
+    }
+    if (start + size - atomic_load(&pay_done) > DR_PIPE_DATA) {
+        // No room: wait for the second core, a job at a time.
+        const int64_t t0 = now_us();
+        while (start + size - atomic_load(&pay_done) > DR_PIPE_DATA) {
+            const unsigned t = atomic_load(&tail);
+            if (t == atomic_load_explicit(&head, memory_order_relaxed)) {
+                // Every job drawn: the ring is empty.
+                pay_head = 0;
+                atomic_store(&pay_done, 0);
+                start = 0;
+                break;
+            }
+            wait_for(t + 1);
+        }
+        dr_pipe_wait_us += now_us() - t0;
+        dr_pipe_wait_full_us += now_us() - t0;
+    }
+    pay_open = start;
+    return pay + start % DR_PIPE_DATA;
+#endif
+}
+
+void dr_pipe_queue(void (*fn)(void* data), unsigned used) {
+    void* const data = pay + pay_open % DR_PIPE_DATA;
+    pay_head         = (pay_open + used + 7) & ~7u;
+    dr_pipe_data_jobs++;
+    if (!push_call(data_job, (void*)fn, data, (void*)(uintptr_t)pay_head, NULL)) {
+        flush();  // cannot happen after dr_pipe_data(): ready and in a render call
+        data_job((void*)fn, data, (void*)(uintptr_t)pay_head, NULL);
+    }
+#ifdef DR_DEFER_CHECK
+    dc_after_queue();
+#endif
 }
 
 // The fog or darkness pass (depth.c, every frame): on the second core, after
@@ -1766,8 +1955,8 @@ DR_PIPE_WRAP_VOID(BrZbSceneRenderAdd, (struct br_actor * tree), (tree))
 // BrZbSceneRenderBegin() to BrZbSceneRenderEnd() is one render call: the
 // game adds a scene's actors one by one in between (one call per track
 // column, brucetrk.c), and a flush after each cost about 50 waits a frame.
-// What the game draws itself in between waits for the queue first
-// (dr_pipe_flush_wraps.h).
+// What the game draws itself in between is a job too (port/dr_spark.h), or
+// waits for the queue first (port/dr_pipe_sync.h).
 static int scene_open;
 void       __real_BrZbSceneRenderBegin(struct br_actor* world, struct br_actor* camera, struct br_pixelmap* colour,
                                        struct br_pixelmap* depth_buffer);

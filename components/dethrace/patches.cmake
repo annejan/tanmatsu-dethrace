@@ -156,15 +156,22 @@ dr_patched_copy(src/DETHRACE/common/depth.c
     "void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {"
     "#include \"dr_depth.h\"\nvoid DoDepthByShadeTable_upstream(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table, int pShade_table_power, int pStart, int pEnd) {")
 
-# The game's own drawing inside a scene waits for the second core:
-# port/dr_pipe_sync.h. SmokeCircle() (also behind DrawTheGlow()) waits only
-# past its early returns: a smoke circle off the screen costs no wait.
+# The game's own drawing inside a scene, smoke and the 3D lines, as jobs for
+# the second core: port/dr_spark.h. DrawLine3D() queues its DrawLine2D().
+# SmokeCircle() becomes SmokeCircle_upstream(), whose lines are kept and
+# queued by the new SmokeCircle() in dr_spark.h. Where no job can be queued
+# they wait for the second core (port/dr_pipe_sync.h): SmokeCircle() (also
+# behind DrawTheGlow()) only past its early returns, so a smoke circle off
+# the screen costs no wait.
 dr_patched_copy(src/DETHRACE/common/spark.c
-    "#include \"spark.h\"" "#include \"spark.h\"\n#include \"dr_pipe_sync.h\""
-    "int DrawLine3D(br_vector3* start, br_vector3* end, br_pixelmap* pScreen, br_pixelmap* pDepth_buffer, br_pixelmap* shade_table) {"
-    "int DrawLine3D(br_vector3* start, br_vector3* end, br_pixelmap* pScreen, br_pixelmap* pDepth_buffer, br_pixelmap* shade_table) {\n    DR_PIPE_SYNC"
+    "#include <stdlib.h>" "#include <stdlib.h>\n#include \"dr_spark.h\""
+    "    return DrawLine2D(&o, &p, pScreen, pDepth_buffer, 1.0, shade_table);"
+    "    return dr_line2d(&o, &p, pScreen, pDepth_buffer, 1.0, shade_table);"
+    "void SmokeCircle(br_vector3* o, br_scalar r, br_scalar extra_z, br_scalar strength, br_scalar pAspect, br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table) {"
+    "void SmokeCircle_upstream(br_vector3* o, br_scalar r, br_scalar extra_z, br_scalar strength, br_scalar pAspect, br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_pixelmap* pShade_table) {"
+    "        line = SmokeLine;" "        line = DR_SMOKE_LINE;"
     "    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)"
-    "    DR_PIPE_SYNC\n    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)")
+    "    DR_SMOKE_SYNC\n    shade_ptr = (tU8*)pShade_table->pixels + pShade_table->row_bytes * (pShade_table->base_y + 1)")
 
 # gCosine_array one float longer: an angle of exactly pi/2 reads element 64,
 # past the end (port/dr_cosine.h). It stays 0, cos(pi/2).

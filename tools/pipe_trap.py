@@ -354,6 +354,10 @@ rep('''    if (queued) {
     if (queued) {
         dr_pipe_clears_queued++;''')
 
+# No room for a job's inputs (dr_pipe_data()): a whole flush, not a wait
+# for one job (the worker draws only in a flush).
+rep('''            wait_for(t + 1);''', '''            flush();''')
+
 # Install once.
 rep('''        ready = init_dummies() && start_worker() ? 1 : -1;''', '''        ready = init_dummies() && start_worker() ? 1 : -1;
         trap_install();''')
