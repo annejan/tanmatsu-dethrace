@@ -152,7 +152,9 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_PIPE_CHECK` | `build.sh <dir> -DDR_PIPE_CHECK`, run `dethrace_pipe` | `pipe check: N triangles drawn by the copy, M on the game task, K compared, D differ`. Each failure: `pipe check: <block> differs` | `0 differ` |
 | `DR_HELP_CHECK` | `build.sh <dir> -DDR_HELP_CHECK`, run `dethrace_pipe` | `help check: B batches compared, S skipped, D differ; T triangles drawn early` and `help check: N triangles' boxes checked, O changed a pixel outside theirs`. Each failure: `help check: batch of n jobs differs`, `help check: triangle outside its box x0,y0-x1,y1` | `0 differ` and `0 changed a pixel outside` |
 | `DR_HELP_CHECK` with `HC_NEG=1` | `HC_NEG=1 build.sh <dir> -DDR_HELP_CHECK` | as above | must fail: some batches differ (86 in one race) |
-| `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ`. Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
+| `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ` and `zpt paths: z step D a, D+1 b, neither c; body exact d, 64 e, 256 f` (the unlit lines of `port/dr_zpt_fast.h`). Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
+| `DR_ZPT_CHECK` with `DR_ZPT_FORCE` | `HOST_CFLAGS='-DDR_ZPT_CHECK -DDR_ZPT_FORCE' build.sh <dir>`, run `dethrace` | as above; every unlit line takes the exact z loop (`body exact`) | `0 differ` |
+| `DR_ZPT_CHECK` with `DR_ZPT_NEG=1` or `2` | `HOST_CFLAGS='-DDR_ZPT_CHECK -DDR_ZPT_NEG=1' build.sh <dir>` (or `=2`), run `dethrace` | as above | must fail: `=1` (z range test one step short) 230 k of 10 M lines differ in one race, `=2` (u numerator off by one) almost all |
 | `DR_POW2_CHECK` | `HOST_CFLAGS=-DDR_POW2_CHECK build.sh <dir>`, run `dethrace` | every 2000 compared calls: `pow2 check <name>: N compared, D differ`. Each failure (first 5): `pow2 check: <name> differs (...)` | `0 differ` |
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
 | Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site |
@@ -183,7 +185,13 @@ What the modes do:
 
 A new check must fail at least once, so prove it with a negative control.
 `HC_NEG` is one. For the pipe check, build the `c1_` copy from an old or a
-broken source (`docs/engine-speed.md`, technique 7).
+broken source (`docs/engine-speed.md`, technique 7). `HOST_CFLAGS=-DDR_ZPT_OLD`
+builds the generated unlit mapper (`port/dr_zpt_native.h`) in place of
+`port/dr_zpt_fast.h`: copy that folder's `build/c1/c1_fti8pizp.c.o` into a
+`-DDR_PIPE_CHECK` folder and run `ninja -C <dir>/build dethrace_pipe`. The
+pipe check compares every 7th triangle only, so use a broken copy that
+differs often (`DR_ZPT_NEG=2`: 52 differ in one race; `DR_ZPT_NEG=1`
+changes few pixels and gave 0 or 1).
 
 ## Differences from the badge build
 
