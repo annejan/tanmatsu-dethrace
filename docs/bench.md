@@ -198,3 +198,42 @@ options:
 | `switch=100` (500 cockpit frames), `dethrace_pipe` | chain `62ac8fb7`, as the bench alone (`dethrace`) |
 | `flip=300`, `dethrace_pipe` | frame 300 differs, no other; chain `d97d14fd` |
 | `dethrace_present` runs | `present check`: 731 frames deferred, 0 differ, 0 faults |
+
+### Heap layout
+
+The pictures must not follow the heap layout. On the badge the PSRAM
+layout changes from run to run (the music loader's allocations), and the
+pictures of some frames differed between runs of one binary: the
+countdown and the outside view, with the same game state. The cause:
+BRender's model preparation (`prepmesh.c`) sorted a model's faces into
+groups by the address of their material. The order of the groups is the
+order in which the faces are drawn, and where faces meet at equal depth
+the order decides the pixel. Since the fix (`port/dr_prep_order.h`) the
+groups are in the order of each material's first face in the model.
+
+The check on the PC: `tools/host/padmalloc.c`, preloaded, pads every
+malloc by a few bytes (`PAD_SEED`), so the same game runs with another
+layout. Its comment shows how to run it.
+
+Measured on the PC (2026-12-12, 600 measured frames, race 0, seed 1):
+
+| Check | Result |
+|---|---|
+| Before the fix, `dethrace` without padding and with `PAD_SEED=1` (negative control) | 98 of 731 frames differ (12 countdown, 72 outside, 14 cockpit); chains `62365cf6` and `aafd0ff7` |
+| After the fix, `dethrace` with `PAD_SEED` 0, 1 and 5, `dethrace_pipe` with 2, `dethrace_present` with 3, 320x200 | the same hash in all 731 frames: chain `22edbbfe` |
+| After the fix, 640x480, `dethrace` with `PAD_SEED=0`, `dethrace_pipe` with 2 | chain `45715068` in both |
+| After the fix, `switch=100`, `dethrace` and `dethrace_pipe` | chain `2e387e52` in both |
+| Two runs under valgrind (one allocator for all threads, so the layout changes from run to run), `frames=20` | before the fix the chains differ (a few pixels on the cars); after it all 151 frames are the same |
+
+The fix changes the pictures, so the chains of the tables above
+(`62365cf6`, `07a7ae5e`, `62ac8fb7`) are those of the tree before it.
+Compare a speed change with the chains of its own tree without it, as
+always.
+
+valgrind memcheck (`--track-origins=yes`) on the bench race found no
+picture byte made from undefined memory and no read outside an
+allocation. It found one read of undefined memory: `ProcessShadow()`
+(`graphics.c`) gives BRender the shadow model's faces and vertices from
+the stack with `smoothing`, `flags` and the vertex colours not set. With
+those fields poisoned with other values (0, 1, 85, 255, a different
+smoothing group for each face) the chain did not change.

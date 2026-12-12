@@ -109,6 +109,19 @@ dr_patched_copy(lib/BRender-v1.3.2/core/pixelmap/cmemloops.c
     "static br_uint_16 *MemFill16(br_uint_16 *dest, br_uint_16 value, br_uint_32 num)"
     "#include \"dr_memfill.h\"\nstatic br_uint_16 *MemFill16_upstream(br_uint_16 *dest, br_uint_16 value, br_uint_32 num)")
 
+# A model's faces in groups by the first face of each material, not by the
+# material's address: port/dr_prep_order.h. The pictures no longer follow
+# the heap layout.
+dr_patched_copy(lib/BRender-v1.3.2/core/v1db/prepmesh.c
+    "#include \"formats.h\"" "#include \"formats.h\"\n#include \"dr_prep_order.h\""
+    "if(f1->material > f2->material)" "if(DR_FACE_RANK(f1) > DR_FACE_RANK(f2))"
+    "if(f1->material < f2->material)" "if(DR_FACE_RANK(f1) < DR_FACE_RANK(f2))"
+    "ALL:if(compareModel->faces[tv1->f].material > compareModel->faces[tv2->f].material)"
+    "if(DR_FACE_RANK_I(tv1->f) > DR_FACE_RANK_I(tv2->f))"
+    "ALL:if(compareModel->faces[tv1->f].material < compareModel->faces[tv2->f].material)"
+    "if(DR_FACE_RANK_I(tv1->f) < DR_FACE_RANK_I(tv2->f))"
+    "\tcompareModel = model" "\tDR_PREP_RANK(model)\n\tcompareModel = model")
+
 # x86emu holds the x87 FPU stack of the pentprim rasterisers, which are
 # x86 assembly turned into C. Upstream declares it long double: 80 bits on
 # x86, but 128-bit software floating point on riscv32 (__addtf3, __multf3

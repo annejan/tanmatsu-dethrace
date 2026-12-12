@@ -212,6 +212,9 @@ binary must give the same hash in every frame; so must `dethrace`,
 `tools/bench_compare.py`. A speed change must not change the chain: build
 the tree without it (another `git worktree`, its own build folder) and
 compare the chains of the same options there and here.
+The chain must also be the same with another heap layout:
+`tools/host/padmalloc.c`, preloaded, pads every malloc (`PAD_SEED`; its
+comment shows how to run it, `docs/bench.md`, "Heap layout").
 
 ## Check modes
 

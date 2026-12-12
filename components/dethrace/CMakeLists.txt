@@ -145,6 +145,13 @@ list(APPEND br_pixelmap ${GEN}/lib/BRender-v1.3.2/core/pixelmap/cmemloops.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_memfill.h ${GEN}/lib/BRender-v1.3.2/core/pixelmap/dr_memfill.h COPYONLY)
 endif()
+# A model's face groups in an order of its own, not by material address:
+# port/dr_prep_order.h (patches.cmake).
+list(REMOVE_ITEM br_v1db ${BR}/core/v1db/prepmesh.c)
+list(APPEND br_v1db ${GEN}/lib/BRender-v1.3.2/core/v1db/prepmesh.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_prep_order.h ${GEN}/lib/BRender-v1.3.2/core/v1db/dr_prep_order.h COPYONLY)
+endif()
 
 # Every user includes the header as "x86emu.h" through the include path,
 # and x86emu.c as "include/x86emu.h": the patched copies of both, side by
