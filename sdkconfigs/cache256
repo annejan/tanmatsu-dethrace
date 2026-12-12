@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# make build CACHE=256: a 256 KB L2 cache (sdkconfigs/tanmatsu) instead of
+# 512 KB. Internal RAM then has room for the engine's initialised data, and
+# there it is 2 to 3% faster than in PSRAM (NOTES build 41).
+# CONFIG_DR_DATA_IN_PSRAM is not set

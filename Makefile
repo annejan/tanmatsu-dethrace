@@ -24,14 +24,18 @@ ifeq ($(RELEASE), 1)
 VARIANT := -release
 VARIANT_SDKCONFIG := ;sdkconfigs/release
 endif
-# CACHE=512: a 512 KB L2 cache instead of 256 KB (sdkconfigs/cache512), in a
-# build folder and sdkconfig of their own (-cache512).
-CACHE ?= 256
+# The L2 cache: 512 KB (sdkconfigs/cache512, NOTES build 41: 12 to 14%
+# faster than 256 KB). CACHE=256 makes a build with 256 KB instead
+# (sdkconfigs/cache256), in a build folder and sdkconfig of their own
+# (-cache256).
+CACHE ?= 512
 ifeq ($(CACHE), 512)
-VARIANT := $(VARIANT)-cache512
 VARIANT_SDKCONFIG := $(VARIANT_SDKCONFIG);sdkconfigs/cache512
-else ifneq ($(CACHE), 256)
-$(error "CACHE is 256 (the default) or 512")
+else ifeq ($(CACHE), 256)
+VARIANT := $(VARIANT)-cache256
+VARIANT_SDKCONFIG := $(VARIANT_SDKCONFIG);sdkconfigs/cache256
+else
+$(error "CACHE is 512 (the default) or 256")
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)

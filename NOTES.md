@@ -733,7 +733,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    build does not fit the app slot, so the map build uses the release
    config. Heap tracing stalls the cores: the panel blinks light blue
    (the human saw it): warn before such a build runs.
-40b. (not yet on the badge) A 512 KB L2 cache build, and the engine's
+40b. A 512 KB L2 cache build, and the engine's
    initialised data in PSRAM (branch cache512).
    make build CACHE=512 (with or without RELEASE=1): sdkconfigs/cache512,
    its own build folder and sdkconfig (-cache512). The default stays 256 KB.
@@ -788,6 +788,28 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    the data in PSRAM slower?), the 512 KB release against the 256 KB one,
    the internal heap in a race at 512 KB (free, largest block), and the
    debug builds' check lines.
+
+41. 40 and 40b together, and the 512 KB L2 cache the default (Makefile
+   CACHE ?= 512; CACHE=256 builds -cache256 with sdkconfigs/cache256, which
+   keeps the engine's data internal). Badge, release builds of e31c1e5,
+   bench frames=600, A B C A B C, chain 98f89783 in all six:
+   build 39 (256 KB, data internal): 20.04 fps outside, 17.85 and 17.86
+   cockpit; core 1 busy 27.0 ms.
+   256 KB with the engine's data in PSRAM: 19.65 and 19.67, 17.30 and
+   17.32 (-2 to -3%); core 1 27.6 ms.
+   512 KB: 22.55 and 22.56, 20.30 and 20.31 (+12.6% outside, +13.8%
+   cockpit); core 1 24.4 ms; waits the same, 11.8 ms.
+   Debug build, 512 KB: "dr_ext_data: 132720 bytes of .data in PSRAM at
+   0x48028ec0, CRC-32 ecb63cb3: image and copy match"; 22.23 fps outside,
+   19.97 cockpit; internal free at least 26.5 KB in the race (23.4 KB in
+   the human's play).
+   Played by the human on the debug 512 KB build (2026-12-12): saved a
+   race, changed an option, back to the launcher, started again, loaded
+   the save: "yes .. all of it" (the save, the option, faster). The saves
+   are on the SD card (DATA/SAVEGAME); the app writes its flash only in
+   nvs_flash_init(), so the code moved out of IRAM does not matter there.
+   Note: an sdkconfig_* file keeps its values over changed defaults; after
+   this change delete the local sdkconfig_tanmatsu* files once.
 
 ## Lessons for the skill
 

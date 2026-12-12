@@ -1,4 +1,4 @@
-# Added for make build CACHE=512: a 512 KB L2 cache (NOTES 39c, 40x). The
+# The 512 KB L2 cache of every build but CACHE=256 (NOTES 39c, 40b, 41). The
 # raster waits on PSRAM; with 128 KB the bench ran 19% slower than with
 # 256 KB. 512 KB leaves only 256 KB of the 768 KB L2MEM for code, data and
 # heap (rev < 3: 175 KB below the ROM's area for the static part, no high

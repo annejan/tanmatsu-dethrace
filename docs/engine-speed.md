@@ -98,6 +98,7 @@ crowded scene draw more triangles.
 | 35 | A model's face groups in their own order, not by heap address | the bench: the same chain in every race and every heap layout | the pictures no longer change from run to run; badge bench: 19.7 fps outside, 17.8 in the cockpit |
 | 38 | The car shadows' scenes do not wait at their end; smoke, sparks and 3D lines are jobs for the second core | the bench's hash chain on the PC and on the badge: the same; each smoke and spark line also drawn at once into copies, compared: 0 differ | the 4.5 ms wait at the smoke moved to the scene end; badge bench: 20.0 fps outside, 17.8 in the cockpit |
 | 39 | While the game core waits, both cores draw the queued triangles, each its own rows of the screen; the pedestrian loop touches fewer cache lines | each banded batch also drawn in full order on the PC and compared: 0 differ; the bench's hash chain on the badge: the same | within the noise (+0.5% at most): both cores share the PSRAM, so each draws slower; badge bench: 20.1 fps outside, 17.9 in the cockpit |
+| 41 | A 512 KB L2 cache instead of 256 KB; to make room, the engine's start values and its small blocks in PSRAM, some ESP-IDF code in flash | the bench's hash chain on the badge: the same; the copy of the start values checked against the image at start | badge bench: 22.6 fps outside, 20.3 in the cockpit (+13%) |
 
 ## The techniques
 
