@@ -542,6 +542,55 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    of the app over an AppFS upload. The old app has no bench mode, so it
    stayed in the menus (and ignores BADGELINK there): back to the launcher
    over JTAG.
+39x. (not yet on the badge) Band sessions: while the game core waits,
+   both cores draw the queued triangles, each the rows of its own band
+   (port/dr_pipe.c "Bands", port/dr_band.h). help_one() drew only 72 of
+   871 triangles a frame on the badge: in a mesh most boxes overlap an
+   earlier one. A session: the game core takes the queued triangles after
+   the job core 1 is on, up to the first call job (fog, depth fill, smoke,
+   line: a barrier) or a triangle into other buffers, picks the split row
+   that halves the area of their boxes, and claims them, the last first.
+   It waits (blocking) for the job core 1 is on, then draws the rows from
+   the split down of each job in order, with the original functions; core
+   1 draws the rows above with its copy as it comes to each job. A job
+   after the session waits (blocking) for the game core's halves. The game
+   core leaves a session only when its halves are drawn. Each rasteriser
+   (fti8pizp.c's two scan lines, dr_pow2_native.h, zb8awtm.c, zb8.c,
+   fti8_piz.c) still steps its edges on every line and skips only the
+   pixels of a line outside its band: one compare of
+   workspace.scanAddress a line, no arithmetic changed. Bench option
+   bands=0|1|2 (2: only in a wait for the whole queue, not for room in a
+   full one); the bench line and the heartbeat count the triangles drawn
+   in bands and the sessions.
+   PC, from new build folders: chain 22edbbfe at 320x200 (dethrace,
+   dethrace_pipe, dethrace_present, bands=0, bands=2, every check build)
+   and 45715068 at 640x480 (dethrace_pipe, dethrace_present).
+   dethrace_pipe drew 267 of 876 triangles a frame in 5.5 sessions (on the
+   PC core 1 is seldom behind; on the badge more). New check
+   DR_BAND_CHECK (no thread; at each wait the batch drawn in order and in
+   sessions at random places, split row band_split()'s or random, either
+   side first; the buffers must be the same and each side must change no
+   row of the other's band): 11505 batches, 692347 jobs in 11493
+   sessions, 0 differ, 0 halves changed a row of the other band; 640x480
+   10954 batches, 0 and 0; with DR_BAND_POISON (each side's state
+   poisoned before each half) the same, no fault. Jobs in bands by
+   function: ZPT/ZPTI/ZPTB 64 and 256, ZT and ZTI 64 (and ZTI 256 at
+   640x480), ZT and ZTI of any width, Z, ZI. Negative controls:
+   DR_BAND_NEG (the game core's band one row too high): 0 batches differ
+   (both sides draw the same pixels of that row) but 3148 halves changed a
+   row of the other band;
+   DR_BAND_NEG=2 (one row too low, nobody draws it): 5779 batches
+   differ. Pipe check 100236 compared, 0 differ; state check 701648, 0
+   differ; help check 11505 batches, 0 differ, 0 outside; wait check
+   11674 waits, 6010 drew, 0 changed the state; defer check 369, 0
+   differ; clear check 1030, 0 differ, 0 changed; present check 731, 0
+   differ, 0 inside (320x200 and 640x480); trap (863 triangles a frame in
+   14.4 sessions) 529605 faults, 52 sites, 0 exact.
+   Not reached in the bench race, so not checked: the fogged variants,
+   the blended ones but ZPTB, the FLAT ones, the 8, 16, 32, 128 and 1024
+   texture sizes (the same draw loops with other arguments).
+   App: release 0x1be0a0 (13% free), debug 0x1e7df0 (5% free).
+   Badge: to do, bench bands=1 against bands=0 (A, B, A, B), then bands=2.
 
 ## Lessons for the skill
 
@@ -752,3 +801,15 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   place) draws differently when a check runs it twice: give it copies.
   Source: port/dr_spark.h, DR_DEFER_CHECK in port/dr_pipe.c (build 36x).
   Badge: not yet. Belongs: symptoms.md (slow), diagnostics.md.
+- To let two cores share the drawing of one queue of z-buffered
+  triangles without changing a pixel, split the screen, not the queue:
+  each core walks every triangle in order and draws only the scan lines
+  of its band. In an asm-to-C rasteriser keep the edge stepping on every
+  line and skip only the pixel loop (one compare of the line's buffer
+  offset against a range, with half a row of margin), so no value
+  changes. Check it by drawing each batch both ways and by checking that
+  each side changed no row of the other's band: an overlap of one row
+  leaves the picture the same (both draw the same pixels) and only the
+  row check finds it. Source: port/dr_band.h, DR_BAND_CHECK in
+  port/dr_pipe.c (build 39x). Badge: not yet. Belongs: symptoms.md
+  (slow), diagnostics.md.

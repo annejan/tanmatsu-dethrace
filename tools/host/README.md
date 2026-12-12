@@ -234,6 +234,10 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_HELP_CHECK` | `build.sh <dir> -DDR_HELP_CHECK`, run `dethrace_pipe` | `help check: B batches compared, S skipped, D differ; T triangles drawn early` and `help check: N triangles' boxes checked, O changed a pixel outside theirs`. Each failure: `help check: batch of n jobs differs`, `help check: triangle outside its box x0,y0-x1,y1` | `0 differ` and `0 changed a pixel outside` |
 | `DR_HELP_CHECK` with `HC_NEG=1` | `HC_NEG=1 build.sh <dir> -DDR_HELP_CHECK` | as above | must fail: some batches differ (86 in one race) |
 | `DR_HELP_CHECK` with `DR_HELP_POISON` | `build.sh <dir> -DDR_HELP_CHECK -DDR_HELP_POISON` | as `DR_HELP_CHECK`, and `state lists used: Z n ZI n ...` (the triangles the game task drew with each set-up's list after a poison); a fault: `state check: fault at <address>, ...` | as `DR_HELP_CHECK`, and no fault |
+| `DR_BAND_CHECK` | `build.sh <dir> -DDR_BAND_CHECK`, run `dethrace_pipe` | `band check: B batches compared, S skipped, D differ; N sessions, J jobs in bands (...)`, `band check: H halves changed a row of the other band` and `band check: jobs in bands by function: ...` (a function not in the list was not tested). Each failure (first 10): `band check: batch of n jobs differs`, `band check: the <side>'s halves of n jobs changed a row of the other band (split r)` | `0 differ` and `0 halves changed a row` |
+| `DR_BAND_CHECK` with `DR_BAND_NEG` | `build.sh <dir> -DDR_BAND_CHECK -DDR_BAND_NEG` | as above | must fail: the game task's band starts one row too high, so both sides draw that row |
+| `DR_BAND_CHECK` with `DR_BAND_NEG=2` | `build.sh <dir> -DDR_BAND_CHECK -DDR_BAND_NEG=2` | as above | must fail: the game task's band starts one row too low, so nobody draws that row: batches differ |
+| `DR_BAND_CHECK` with `DR_BAND_POISON` | `build.sh <dir> -DDR_BAND_CHECK -DDR_BAND_POISON` | as `DR_BAND_CHECK`, and `state lists used: ...`; a fault: `state check: fault at <address>, ...` | as `DR_BAND_CHECK`, and no fault |
 | `DR_STATE_CHECK` | `build.sh <dir> -DDR_STATE_CHECK`, run `dethrace_pipe` | `state check: N triangles drawn with the whole state and with the list only, D differ`, `state lists used: Z n ZI n ...` (the triangles checked with each set-up's list: a 0 means that list was not tested), and the pipe check line. Each failure (first 10): `state check: <block> differs (poison K)`; a fault: `state check: fault at <address>, ...` and the counts | `0 differ`, no fault |
 | `DR_STATE_CHECK` with `STATE_NEG=...` | `STATE_NEG="work, .tsl.direction" build.sh <dir> -DDR_STATE_CHECK` | as above | must fail: triangles differ, or a fault |
 | `DR_WAIT_CHECK` | `build.sh <dir> -DDR_WAIT_CHECK`, run `dethrace_pipe` (with the thread) | `wait check: N waits, H of them drew, C changed the state`. Each failure (first 10): `wait check: a wait changed the state` | `0 changed the state` |
@@ -267,6 +271,15 @@ What the modes do:
   drawn twice from the same buffers: in order, and with the game task's
   help at random. The buffers must be the same. Every 37th triangle must
   change no pixel outside its screen box.
+- `DR_BAND_CHECK`: no second thread. At each wait, the queued jobs are
+  drawn twice from the same buffers: in order, and with band sessions at
+  random places (`port/dr_pipe.c`, "Bands"). In a session the game
+  task's halves (the originals) and the second core's halves (the `c1_`
+  copy) are drawn one side after the other, the side first at random,
+  and the split row is `band_split()`'s or a random one. The buffers must
+  be the same, and each side must change no row of the other side's
+  band. `DR_BAND_POISON` overwrites each side's set-up state with garbage
+  before each half, as `DR_HELP_POISON` does.
 - `DR_STATE_CHECK` (it turns on `DR_PIPE_CHECK`): a job carries only the
   fields of the set-up state that the drawing after its set-up reads
   (`port/dr_state_lists.h`, made by `tools/gen_state_lists.py`). This mode

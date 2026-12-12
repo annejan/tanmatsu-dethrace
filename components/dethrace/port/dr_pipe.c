@@ -50,9 +50,15 @@
 // game's own drawing of smoke and lines with copies of its inputs
 // (dr_pipe_data(), port/dr_spark.h).
 //
+// While the game task waits, it draws with the second core: in band
+// sessions, each core the rows of its own band of the queued triangles
+// (see "Bands"), or else a whole triangle away from the others (help_one()).
+//
 // DR_PIPE_CHECK (host test): no second thread. Every few triangles are
 // drawn both ways, the original way and through the copy, on copies of
 // the colour and depth buffers, and compared.
+// DR_BAND_CHECK (host test): no second thread. At each wait the queued jobs
+// are drawn in order, and again in band sessions; compared.
 // DR_STATE_CHECK (host test, with DR_PIPE_CHECK): every triangle is drawn
 // by the copy twice, from the same buffers: with the whole state and the
 // vertex copies (as before the lists), and with the list only, every other
@@ -106,8 +112,20 @@
 #if defined(DR_STATE_FULL) || defined(DR_STATE_CHECK)
 #define DR_JOB_FULL
 #endif
+// DR_BAND_POISON (host test, with DR_BAND_CHECK): the game task's state is
+// poisoned before each half it draws, as with DR_HELP_POISON, and the
+// second core's before each of its halves.
+#ifdef DR_BAND_POISON
+#define DR_HELP_POISON
+#endif
 #if defined(DR_STATE_CHECK) || defined(DR_HELP_POISON)
 #define DR_POISON
+#endif
+// No bands where the drawing runs upstream's emulated affine mappers,
+// which have no band test (port/dr_band.h): the check builds of
+// DR_STATE_FULL and DR_POW2_CHECK.
+#if defined(DR_STATE_FULL) || defined(DR_POW2_CHECK)
+#define DR_NO_BANDS
 #endif
 
 // --- The state of a set-up ------------------------------------------------
@@ -237,12 +255,19 @@ typedef struct {
     const void* cbase;
     const void* zbase;
     int32_t     stride, x0, y0, x1, y1;
-#ifdef DR_HELP_CHECK
-    int32_t     zstride, cheight, zheight;  // the rest of the buffers
+    int32_t     zstride, cheight;  // the rest of the buffers
+#if defined(DR_HELP_CHECK) || defined(DR_BAND_CHECK)
+    int32_t     zheight;
 #endif
+    // In a band session (see "Bands"): the first row of the game task's
+    // band, and the scan line offset (port/dr_band.h) where it starts.
+    int32_t     band_row;
+    uint32_t    band_key;
 } dr_job;
 
-enum { JOB_QUEUED, JOB_WORKER, JOB_GAME, JOB_DONE };
+// JOB_BAND: in a band session, neither half drawn; JOB_HALF: one half
+// drawn. The second half adds one more (JOB_BOTH), then makes it JOB_DONE.
+enum { JOB_QUEUED, JOB_WORKER, JOB_GAME, JOB_DONE, JOB_BAND, JOB_HALF, JOB_BOTH };
 static int overlap(const dr_job* a, const dr_job* b);
 
 // What dr_pipe_render() knows about a block, kept in its _reserved0.
@@ -599,6 +624,8 @@ __attribute__((unused)) static void advance_tail(void) {
 // before each job, to see if a picture depends on how far behind it is.
 unsigned       dr_pipe_lag_us;
 static int64_t now_us(void);
+static void    band_wait(unsigned k);
+static void    band_worker_half(dr_job* job);
 
 __attribute__((unused)) static void worker_step(unsigned k) {
     dr_job* job    = &jobs[k % DR_PIPE_JOBS];
@@ -613,8 +640,11 @@ __attribute__((unused)) static void worker_step(unsigned k) {
         while ((g = atomic_load(&game_job)) != 0 && (int)(k - (g - 1)) > 0 &&
                overlap(&jobs[(g - 1) % DR_PIPE_JOBS], job)) {
         }
+        band_wait(k);
         draw_job(job);
         atomic_store(&ST(job), JOB_DONE);
+    } else if (expect == JOB_BAND || expect == JOB_HALF) {
+        band_worker_half(job);  // in a band session: its own band
     }
     atomic_store(&wnext, k + 1);
     advance_tail();
@@ -633,7 +663,7 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 unsigned long dr_pipe_helped;
 static dr_state help_state;
 static int      help_saved;
-extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy;  // bench switches, below
+extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands;  // bench switches, below
 
 __attribute__((unused)) static int help_one(void) {
     const unsigned t = atomic_load(&tail);
@@ -681,6 +711,237 @@ __attribute__((unused)) static int help_one(void) {
         return 1;
     }
     return 0;
+}
+
+
+// --- Bands -----------------------------------------------------------------
+//
+// While the game task waits, both cores draw the queued triangles: each the
+// rows of its own band of the buffer, every triangle in queue order. A pixel
+// is in one band only, so its triangles still come in queue order, and the
+// picture is the same. help_one() can only take a triangle whose box
+// overlaps no earlier one not drawn yet, which is rare in a mesh.
+//
+// A session: the game task takes the jobs from the one after the job the
+// second core is on (s), up to the first one that is not a queued triangle
+// into the same buffers (u: a call, which touches everything, a triangle of
+// another scene, or the head). It picks the row where its band starts so
+// that the triangles' boxes have about as many pixels above as below
+// (band_split()), writes that into each job and claims the jobs, the last
+// first (band_claim()). The second core goes up the ring, so if a claim
+// fails it has taken that job and every one before: the session starts
+// after it. Then the game task waits until every job before the session is
+// drawn, and draws its half of each job in order, with the original
+// functions and its own globals, as help_one() does (the set-up loads the
+// job's state). The second core draws its half when it comes to the job.
+// Whoever finishes a job's second half makes it JOB_DONE. A job after the
+// session that the second core draws in full waits until the game task has
+// drawn all its halves (band_wait(), band_end). The game task leaves the
+// session only when its halves are drawn, so a wait never leaves a half
+// behind.
+//
+// The bands are ranges of scan line offsets, the rasterisers' own
+// workspace.scanAddress (port/dr_band.h): in every rasteriser of the copied
+// objects, the line of pixel row y has the offset stride * y - 1, and the
+// game task's band starts half a row before row band_row. A rasteriser
+// skips only the pixels of a line outside its band; it steps its edges
+// and per-line values for every line as before. Every triangle function of
+// the copy is in fti8pizp.c, zb8p2lit.c, zb8p2unl.c, zb8awtm.c, zb8.c or
+// fti8_piz.c, and each has the band test.
+// DR_BAND_CHECK (host test): each session drawn both ways, compared.
+#ifndef BAND_MIN
+#define BAND_MIN 1  // jobs in a session, at least
+#endif
+#define BAND_ALL_LO  0x80000000u  // the band of every line (port/dr_band.h)
+#define BAND_ALL_LEN 0xffffffffu
+#define BAND_ROWS    512  // rows band_split() looks at (480 at 640x480)
+extern uint32_t dr_band_lo, dr_band_len, c1_dr_band_lo, c1_dr_band_len;
+// Jobs drawn in band sessions (half on each core), and the sessions: the
+// bench and the heartbeat.
+unsigned long   dr_pipe_banded, dr_pipe_band_sessions;
+// 1 + the last job of the open session, while the game task has halves to
+// draw; else 0. And whether the second core waits for it.
+static atomic_uint band_end;
+static atomic_int  worker_band_waits;
+static int32_t     band_hist[BAND_ROWS + 1];
+static void        game_pause(void);
+static void        worker_pause(void);
+static void        band_wake_worker(void);
+
+static void band_finish(dr_job* job) {
+    if (atomic_fetch_add(&ST(job), 1) == JOB_HALF) {
+        atomic_store(&ST(job), JOB_DONE);
+        advance_tail();
+    }
+}
+
+// The second core's half: the rows above band_row.
+static void band_worker_half(dr_job* job) {
+#ifdef DR_BAND_POISON
+    DR_POISON_ALL(c1_, poison_n++);
+#endif
+    c1_dr_band_lo  = BAND_ALL_LO;
+    c1_dr_band_len = job->band_key - BAND_ALL_LO;
+    draw_job(job);
+    c1_dr_band_lo  = BAND_ALL_LO;
+    c1_dr_band_len = BAND_ALL_LEN;
+    band_finish(job);
+}
+
+// The game task's half: band_row and below.
+__attribute__((unused)) static void band_game_half(dr_job* c) {
+    dr_band_lo = c->band_key;
+#if defined(DR_BAND_NEG) && DR_BAND_NEG == 2
+    dr_band_lo += (uint32_t)c->stride;  // negative control: a row of its band left out
+#elif defined(DR_BAND_NEG)
+    dr_band_lo -= (uint32_t)c->stride;  // negative control: a row of the other band too
+#endif
+    dr_band_len = BAND_ALL_LO - dr_band_lo;
+    helping     = c;
+    c->orig(c->block, JOB_V(c));
+    helping     = NULL;
+    dr_band_lo  = BAND_ALL_LO;
+    dr_band_len = BAND_ALL_LEN;
+    dr_pipe_banded++;
+    band_finish(c);
+}
+
+// The end of a session from job s: the first job that is not a queued
+// triangle into the buffers of job s, or h.
+__attribute__((unused)) static unsigned band_plan(unsigned s, unsigned h) {
+    const dr_job* f = &jobs[s % DR_PIPE_JOBS];
+    unsigned      u = s;
+    for (; u != h; u++) {
+        const dr_job* j = &jobs[u % DR_PIPE_JOBS];
+        if (j->call != NULL || atomic_load(&ST(j)) != JOB_QUEUED || j->cbase != f->cbase || j->zbase != f->zbase ||
+            j->stride != f->stride || j->zstride != f->zstride || j->cheight != f->cheight) {
+            break;
+        }
+    }
+    return u;
+}
+
+// The first row of the game task's band: the row above which the boxes of
+// jobs s to u - 1 have half their pixels. 0 if the buffer has one row.
+__attribute__((unused)) static int32_t band_split(unsigned s, unsigned u) {
+    const dr_job* f = &jobs[s % DR_PIPE_JOBS];
+    int32_t       n = f->cheight < BAND_ROWS ? f->cheight : BAND_ROWS;
+    if (n < 2) {
+        return 0;
+    }
+    memset(band_hist, 0, sizeof(band_hist[0]) * (n + 1));
+    int64_t total = 0;
+    for (unsigned i = s; i != u; i++) {
+        const dr_job* j  = &jobs[i % DR_PIPE_JOBS];
+        const int32_t y0 = j->y0 < 0 ? 0 : j->y0, y1 = j->y1 >= n ? n - 1 : j->y1;
+        const int32_t x0 = j->x0 < 0 ? 0 : j->x0, x1 = j->x1 >= j->stride ? j->stride - 1 : j->x1;
+        if (y0 > y1 || x0 > x1) {
+            continue;
+        }
+        band_hist[y0] += x1 - x0 + 1;
+        band_hist[y1 + 1] -= x1 - x0 + 1;
+        total += (int64_t)(x1 - x0 + 1) * (y1 - y0 + 1);
+    }
+    int64_t above = 0;
+    int32_t width = 0, y = 0;
+    while (y < n - 1 && 2 * above < total) {
+        width += band_hist[y++];
+        above += width;
+    }
+    return y < 1 ? 1 : y;
+}
+
+// The scan line offset where the game task's band starts (port/dr_band.h):
+// half a row above row `row`, whose line has the offset stride * row - 1.
+static uint32_t band_key(const dr_job* f, int32_t row) {
+    return (uint32_t)f->stride * (uint32_t)row - (uint32_t)f->stride / 2 - 1;
+}
+
+static void band_done(void) {
+    atomic_store(&band_end, 0);
+    if (atomic_load(&worker_band_waits)) {
+        band_wake_worker();
+    }
+}
+
+// Claims jobs s to u - 1, the last first. Returns the first one claimed (u:
+// none).
+__attribute__((unused)) static unsigned band_claim(unsigned s, unsigned u, int32_t row) {
+    const uint32_t key = band_key(&jobs[s % DR_PIPE_JOBS], row);
+    atomic_store(&band_end, u);
+    unsigned start = u;
+    while (start != s) {
+        dr_job* j   = &jobs[(start - 1) % DR_PIPE_JOBS];
+        j->band_row = row;
+        j->band_key = key;
+        int expect  = JOB_QUEUED;
+        if (!atomic_compare_exchange_strong(&ST(j), &expect, JOB_BAND)) {
+            break;
+        }
+        start--;
+    }
+    if (start == u) {
+        band_done();
+    }
+    return start;
+}
+
+// The second core, before job k in full: after an open session, it waits
+// for the game task's halves. Sleeps: the game task wakes it (band_done()).
+static void band_wait(unsigned k) {
+    unsigned e;
+    while ((e = atomic_load(&band_end)) != 0 && (int)(k - e) >= 0) {
+        atomic_store(&worker_band_waits, 1);
+        if (atomic_load(&band_end) == e) {
+            worker_pause();
+        }
+        atomic_store(&worker_band_waits, 0);
+    }
+}
+
+// The game task, while it waits for the jobs before `until`: one session.
+// Returns 0 if there was none to make. Bench option bands=2
+// (dr_pipe_no_bands 2): none in a wait for room in a full queue, only in a
+// wait for the whole queue.
+__attribute__((unused)) static int band_session(unsigned until) {
+#ifdef DR_NO_BANDS
+    (void)until;
+    return 0;
+#else
+    if (dr_pipe_no_bands == 1 || (dr_pipe_no_bands == 2 && until != atomic_load(&head))) {
+        return 0;
+    }
+    const unsigned s = atomic_load(&wnext) + 1;
+    const unsigned h = atomic_load(&head);
+    if ((int)(h - s) < BAND_MIN) {
+        return 0;
+    }
+    const unsigned u = band_plan(s, h);
+    if ((int)(u - s) < BAND_MIN) {
+        return 0;
+    }
+    const int32_t row = band_split(s, u);
+    if (row < 1) {
+        return 0;
+    }
+    const unsigned start = band_claim(s, u, row);
+    if (start == u) {
+        return 0;
+    }
+    while ((int)(atomic_load(&tail) - start) < 0) {
+        game_pause();  // the jobs before the session, in full on the second core
+    }
+    if (!help_saved) {
+        DR_STATE_SAVE(&help_state, );
+        help_saved = 1;
+    }
+    for (unsigned i = start; i != u; i++) {
+        band_game_half(&jobs[i % DR_PIPE_JOBS]);
+    }
+    band_done();
+    dr_pipe_band_sessions++;
+    return 1;
+#endif
 }
 
 #ifdef ESP_PLATFORM
@@ -733,7 +994,7 @@ static void wait_for(unsigned until) {
     atomic_store(&game_waits, 1);
     help_saved = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
-        if (!dr_pipe_no_help && help_one()) {
+        if (band_session(until) || (!dr_pipe_no_help && help_one())) {
             continue;
         }
         xSemaphoreTake(done, 1);  // a tick at most, should a give be missed
@@ -889,6 +1150,202 @@ static void wait_for(unsigned until) {
         }
         memcpy(c, hc_ref_c, sc);
         memcpy(z, hc_ref_z, sz);
+    }
+    DR_STATE_LOAD(&help_state, );
+}
+#elif defined(DR_BAND_CHECK)
+// Host test of the bands: no second thread. At each wait the queued jobs
+// are drawn twice from the same buffers: in order, and with band sessions
+// at random places, as the two sides draw them (the second core's halves
+// with the copy, the game task's with the originals), every session's
+// halves all of one side first, the side at random. The split row is
+// band_split()'s or a random one. The buffers must come out the same, and
+// each side's halves must change no row of the other side's band.
+// DR_BAND_NEG: the game task's band takes one row of the other band too;
+// DR_BAND_NEG=2: it leaves its first row out, so nobody draws that row.
+static unsigned long bc_batches, bc_skipped, bc_differ, bc_sessions, bc_jobs, bc_game_first, bc_rows_out;
+static uint8_t *     bc_snap_c, *bc_snap_z, *bc_ref_c, *bc_ref_z, *bc_mid_c, *bc_mid_z;
+static unsigned      bc_rnd = 12345;
+// Jobs in bands by triangle function, in the order of copies[].
+static const char* const bc_names[] = {
+#define DR_PIPE_SETUP(name)
+#define DR_PIPE_FN(name) #name,
+#include "dr_pipe_list.h"
+#undef DR_PIPE_FN
+#undef DR_PIPE_SETUP
+};
+static unsigned long bc_by_fn[sizeof(bc_names) / sizeof(bc_names[0])];
+
+static void bc_report(void) {
+    fprintf(stderr,
+            "band check: %lu batches compared, %lu skipped, %lu differ; %lu sessions, %lu jobs in bands "
+            "(%lu sessions with the game task's halves first)\n",
+            bc_batches, bc_skipped, bc_differ, bc_sessions, bc_jobs, bc_game_first);
+    fprintf(stderr, "band check: %lu halves changed a row of the other band\n", bc_rows_out);
+    fprintf(stderr, "band check: jobs in bands by function:");
+    for (size_t i = 0; i < sizeof(bc_names) / sizeof(bc_names[0]); i++) {
+        if (bc_by_fn[i] != 0) {
+            fprintf(stderr, " %s %lu", bc_names[i] + 15, bc_by_fn[i]);  // without "TriangleRender_"
+        }
+    }
+    fprintf(stderr, "\n");
+}
+
+static unsigned bc_random(void) {
+    bc_rnd = bc_rnd * 1103515245u + 12345u;
+    return bc_rnd >> 16;
+}
+
+static void wake_worker(void) {
+}
+
+static int64_t now_us(void) {
+    return 0;
+}
+
+static int start_worker(void) {
+    jobs      = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
+    bc_snap_c = malloc(1 << 22);
+    bc_snap_z = malloc(1 << 22);
+    bc_ref_c  = malloc(1 << 22);
+    bc_ref_z  = malloc(1 << 22);
+    bc_mid_c  = malloc(1 << 22);
+    bc_mid_z  = malloc(1 << 22);
+    atexit(bc_report);
+    return jobs != NULL;
+}
+
+// Whether rows y0 to y1 - 1 of both buffers are as in bc_mid_c and
+// bc_mid_z. The depth row y goes with the colour row y.
+static int bc_rows_same(const dr_job* f, int32_t y0, int32_t y1) {
+    const uint8_t* c  = f->cbase;
+    const uint8_t* z  = f->zbase;
+    const int32_t  zy = y1 < f->zheight ? y1 : f->zheight;
+    if (memcmp(c + (size_t)y0 * f->stride, bc_mid_c + (size_t)y0 * f->stride, (size_t)(y1 - y0) * f->stride) != 0) {
+        return 0;
+    }
+    return y0 >= zy ||
+           memcmp(z + (size_t)y0 * f->zstride, bc_mid_z + (size_t)y0 * f->zstride, (size_t)(zy - y0) * f->zstride) == 0;
+}
+
+static void bc_halves(unsigned start, unsigned u, int game) {
+    for (unsigned i = start; i != u; i++) {
+        if (game) {
+            band_game_half(&jobs[i % DR_PIPE_JOBS]);
+        } else {
+            worker_step(i);
+        }
+    }
+    if (game) {
+        band_done();
+    }
+}
+
+// One session's halves, one side first; the rows of the other side's band
+// must not change.
+static void bc_session(unsigned start, unsigned u, int32_t row, size_t sc, size_t sz) {
+    const dr_job* f          = &jobs[start % DR_PIPE_JOBS];
+    const int     game_first = bc_random() % 2;
+    for (int side = 0; side < 2; side++) {
+        const int game = side == 0 ? game_first : !game_first;
+        memcpy(bc_mid_c, f->cbase, sc);
+        memcpy(bc_mid_z, f->zbase, sz);
+        bc_halves(start, u, game);
+        const int same = game ? bc_rows_same(f, 0, row) : bc_rows_same(f, row, f->cheight);
+        if (!same && bc_rows_out++ < 10) {
+            fprintf(stderr, "band check: the %s's halves of %u jobs changed a row of the other band (split %d)\n",
+                    game ? "game task" : "second core", u - start, row);
+        }
+    }
+    bc_sessions++;
+    bc_jobs += u - start;
+    bc_game_first += game_first;
+    for (unsigned i = start; i != u; i++) {
+        for (size_t k = 0; k < sizeof(copies) / sizeof(copies[0]); k++) {
+            bc_by_fn[k] += copies[k].copy == jobs[i % DR_PIPE_JOBS].fn;
+        }
+    }
+}
+
+static void wait_for(unsigned until) {
+    (void)until;
+    const unsigned t = atomic_load(&tail), h = atomic_load(&head);
+    if (t == h) {
+        return;
+    }
+    DR_STATE_SAVE(&help_state, );
+    help_saved = 1;
+    const dr_job* first = NULL;
+    int           same  = 1;
+    for (unsigned i = t; i != h; i++) {
+        const dr_job* j = &jobs[i % DR_PIPE_JOBS];
+        if (j->call != NULL) {
+            continue;
+        }
+        if (first == NULL) {
+            first = j;
+        } else if (j->cbase != first->cbase || j->zbase != first->zbase || j->stride != first->stride) {
+            same = 0;
+        }
+    }
+    size_t sc = 0, sz = 0;
+    if (first != NULL) {
+        sc = (size_t)first->stride * first->cheight;
+        sz = (size_t)first->zstride * first->zheight;
+    }
+    if (first == NULL || !same || sc > (1u << 22) || sz > (1u << 22)) {
+        bc_skipped++;
+        for (unsigned i = t; i != h; i++) {
+            draw_job(&jobs[i % DR_PIPE_JOBS]);
+            atomic_store(&job_st[i % DR_PIPE_JOBS], JOB_DONE);
+        }
+        atomic_store(&wnext, h);
+        atomic_store(&tail, h);
+        DR_STATE_LOAD(&help_state, );
+        return;
+    }
+    uint8_t* c = (uint8_t*)first->cbase;
+    uint8_t* z = (uint8_t*)first->zbase;
+    memcpy(bc_snap_c, c, sc);
+    memcpy(bc_snap_z, z, sz);
+    for (unsigned i = t; i != h; i++) {
+        draw_job(&jobs[i % DR_PIPE_JOBS]);
+    }
+    memcpy(bc_ref_c, c, sc);
+    memcpy(bc_ref_z, z, sz);
+    memcpy(c, bc_snap_c, sc);
+    memcpy(z, bc_snap_z, sz);
+    while (atomic_load(&wnext) != h) {
+        const unsigned w = atomic_load(&wnext);
+        const unsigned s = w + bc_random() % 2;  // the second core on w, or before it
+        if (bc_random() % 4 != 0 && (int)(h - s) >= BAND_MIN) {
+            const unsigned u   = band_plan(s, h);
+            int32_t        row = (int)(u - s) >= BAND_MIN ? band_split(s, u) : 0;
+            if (row > 0 && bc_random() % 2 == 0) {
+                row = 1 + (int32_t)(bc_random() % (unsigned)(jobs[s % DR_PIPE_JOBS].cheight - 1));
+            }
+            if (row > 0) {
+                const unsigned start = band_claim(s, u, row);
+                while (atomic_load(&wnext) != start) {
+                    worker_step(atomic_load(&wnext));  // the jobs before it, in full
+                }
+                bc_session(start, u, row, sc, sz);
+                continue;
+            }
+        }
+        worker_step(w);
+    }
+    if (atomic_load(&tail) != h) {
+        fprintf(stderr, "band check: tail %u, not at head %u\n", atomic_load(&tail), h);
+        abort();
+    }
+    bc_batches++;
+    if (memcmp(bc_ref_c, c, sc) != 0 || memcmp(bc_ref_z, z, sz) != 0) {
+        if (bc_differ++ < 10) {
+            fprintf(stderr, "band check: batch of %u jobs differs\n", h - t);
+        }
+        memcpy(c, bc_ref_c, sc);
+        memcpy(z, bc_ref_z, sz);
     }
     DR_STATE_LOAD(&help_state, );
 }
@@ -1209,7 +1666,7 @@ static void wait_for(unsigned until) {
 #endif
     help_saved = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
-        if (!help_one()) {
+        if (!band_session(until) && !help_one()) {
             wait_a_little();
         }
     }
@@ -1247,6 +1704,43 @@ static int64_t now_us(void) {
 static int start_worker(void) {
     jobs = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
     return jobs != NULL;
+}
+#endif
+
+// How the two sides of a band session wait for each other.
+#if defined(ESP_PLATFORM)
+__attribute__((unused)) static void game_pause(void) {
+    xSemaphoreTake(done, 1);  // the worker gives done after each job
+}
+static void worker_pause(void) {
+    ulTaskNotifyTake(pdTRUE, 1);
+}
+static void band_wake_worker(void) {
+    xTaskNotifyGive(worker_task);
+}
+#elif !defined(DR_PIPE_CHECK) && !defined(DR_HELP_CHECK) && !defined(DR_CLEAR_CHECK) && !defined(DR_DEFER_CHECK) && \
+    !defined(DR_BAND_CHECK)
+__attribute__((unused)) static void game_pause(void) {
+    sched_yield();
+}
+static void worker_pause(void) {
+    sched_yield();
+}
+static void band_wake_worker(void) {
+}
+#else
+// No second thread: a wait would never end.
+static void band_stuck(void) {
+    fprintf(stderr, "band session: a wait with no second thread\n");
+    abort();
+}
+__attribute__((unused)) static void game_pause(void) {
+    band_stuck();
+}
+static void worker_pause(void) {
+    band_stuck();
+}
+static void band_wake_worker(void) {
 }
 #endif
 
@@ -1526,11 +2020,13 @@ void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
 // these three calls too. A symbol has one wrap, so the wraps are here and
 // call port/dr_present.c first. Weak: the PC builds without it have none.
 static int in_frame;
-// Bench switches (port/dr_bench.c, options fill=, help= and lazy=): 1 turns
-// the queued depth fill, the game core's help or the shadows' lazy ends
-// (dr_pipe_lazy()) off, to find which part of the pipeline a picture
-// difference comes from.
-int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy;
+// Bench switches (port/dr_bench.c, options fill=, help=, lazy= and bands=):
+// 1 turns the queued depth fill, the game core's help, the shadows' lazy
+// ends (dr_pipe_lazy()) or the band sessions off, to find which part of the
+// pipeline a picture difference comes from, or what a part gains.
+// dr_pipe_no_bands 2: band sessions only in a wait for the whole queue
+// (band_session()).
+int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands;
 void       dr_present_frame(int start) __attribute__((weak));
 void       dr_present_write(const void* pixels) __attribute__((weak));
 // Time of the fills and their number, on whichever core did them: the
@@ -1722,12 +2218,12 @@ static void set_box(dr_job* job, brp_vertex* const v[3]) {
         y0 = y < y0 ? y : y0;
         y1 = y > y1 ? y : y1;
     }
-    job->cbase  = work.colour.base;
-    job->zbase  = work.depth.base;
-    job->stride = work.colour.stride_b;
-#ifdef DR_HELP_CHECK
+    job->cbase   = work.colour.base;
+    job->zbase   = work.depth.base;
+    job->stride  = work.colour.stride_b;
     job->zstride = work.depth.stride_b;
     job->cheight = (int32_t)work.colour.height;
+#if defined(DR_HELP_CHECK) || defined(DR_BAND_CHECK)
     job->zheight = (int32_t)work.depth.height;
 #endif
     job->x0     = (int32_t)x0 - 2;

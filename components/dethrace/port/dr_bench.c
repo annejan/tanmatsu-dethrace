@@ -44,10 +44,11 @@
 #include "dr_bench.h"
 
 // Switches of port/dr_pipe.c and port/dr_present.c (options fill, help,
-// lazy, defer). Weak: the PC builds without those files have none.
+// lazy, bands, defer). Weak: the PC builds without those files have none.
 extern int dr_pipe_no_fill __attribute__((weak));
 extern int dr_pipe_no_help __attribute__((weak));
 extern int dr_pipe_no_lazy __attribute__((weak));
+extern int dr_pipe_no_bands __attribute__((weak));
 extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
 
@@ -107,6 +108,8 @@ extern bench_vfb_procs virtualfb_callbacks;
 // pipeline: weak, and 0 there.
 extern unsigned long      dr_pipe_piped __attribute__((weak));
 extern unsigned long      dr_pipe_helped __attribute__((weak));
+extern unsigned long      dr_pipe_banded __attribute__((weak));
+extern unsigned long      dr_pipe_band_sessions __attribute__((weak));
 extern unsigned long long dr_pipe_wait_us __attribute__((weak));
 extern unsigned long long dr_pipe_wait_full_us __attribute__((weak));
 extern unsigned long long dr_pipe_wait_sync_us __attribute__((weak));
@@ -147,7 +150,7 @@ typedef struct {
     uint32_t us;       // real time of the frame
     uint32_t hash_us;  // of that, hashing
     uint32_t wait_us, full_us, sync_us, busy_us;
-    uint32_t piped, helped;
+    uint32_t piped, helped, banded, sessions;
     uint32_t hash, chain;
     uint16_t swaps;
     uint16_t reads;  // of the clock
@@ -156,7 +159,7 @@ typedef struct {
 
 typedef struct {
     unsigned long long wait, full, sync, busy;
-    unsigned long      piped, helped;
+    unsigned long      piped, helped, banded, sessions;
 } counters_t;
 
 typedef struct {
@@ -224,6 +227,8 @@ static void read_counters(counters_t* c) {
     c->busy   = &dr_pipe_busy_us ? dr_pipe_busy_us : 0;
     c->piped  = &dr_pipe_piped ? dr_pipe_piped : 0;
     c->helped = &dr_pipe_helped ? dr_pipe_helped : 0;
+    c->banded = &dr_pipe_banded ? dr_pipe_banded : 0;
+    c->sessions = &dr_pipe_band_sessions ? dr_pipe_band_sessions : 0;
 }
 
 // Options
@@ -280,6 +285,8 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_help) dr_pipe_no_help = !n;
         } else if (strcmp(tok, "lazy") == 0) {
             if (&dr_pipe_no_lazy) dr_pipe_no_lazy = !n;
+        } else if (strcmp(tok, "bands") == 0) {
+            if (&dr_pipe_no_bands) dr_pipe_no_bands = n == 0 ? 1 : n == 2 ? 2 : 0;  // see port/dr_pipe.c
         } else if (strcmp(tok, "defer") == 0) {
             if (&dr_present_no_defer) dr_present_no_defer = !n;
         } else if (strcmp(tok, "view") == 0) {
@@ -561,7 +568,7 @@ static void report(int done, const char* ended_early) {
     esp_app_get_elf_sha256(elf, 9);
 #endif
     // Per measured frame: waits, core 1, triangles.
-    uint64_t wait = 0, full = 0, sync = 0, busy = 0, piped = 0, helped = 0;
+    uint64_t wait = 0, full = 0, sync = 0, busy = 0, piped = 0, helped = 0, banded = 0, sessions = 0;
     int      measured = 0, hashed = 0;
     for (int k = 0; k < done; k++) {
         if (B.rec[k].phase != 'w' && timed(&B.rec[k])) {
@@ -571,6 +578,8 @@ static void report(int done, const char* ended_early) {
             busy += B.rec[k].busy_us;
             piped += B.rec[k].piped;
             helped += B.rec[k].helped;
+            banded += B.rec[k].banded;
+            sessions += B.rec[k].sessions;
             measured++;
         }
     }
@@ -591,11 +600,12 @@ static void report(int done, const char* ended_early) {
     char line[768];
     snprintf(line, sizeof(line),
              "bench elf=%s race=%d seed=%d period=%d warmup=%d frames=%d switch=%d hash=%d flip=%d: %s; %s; a frame: "
-             "waits %.1f ms (full %.1f, sync %.1f, end %.1f), core 1 busy %.1f ms, triangles %.0f (helped %.0f); "
+             "waits %.1f ms (full %.1f, sync %.1f, end %.1f), core 1 busy %.1f ms, triangles %.0f (helped %.0f, "
+             "banded %.0f in %.1f sessions); "
              "sounds %u (untracked %u), S3 random numbers %u; hash chain %08x over %d frames; %u clock loops; %s",
              elf, gProgram_state.current_race_index, B.seed, B.period, B.warmup, B.frames, B.sw, B.hash, B.flip, outside,
              cockpit, wait / m / 1000, full / m / 1000, sync / m / 1000, (double)(wait - full - sync) / m / 1000,
-             busy / m / 1000, piped / m, helped / m, (unsigned)B.sound_starts, (unsigned)B.sound_untracked,
+             busy / m / 1000, piped / m, helped / m, banded / m, sessions / m, (unsigned)B.sound_starts, (unsigned)B.sound_untracked,
              (unsigned)B.s3_rands, (unsigned)B.chain, hashed, (unsigned)B.spins, status);
     blog("%s", line);
     for (int d = 0; d < B.dumps; d++) {
@@ -618,13 +628,13 @@ static void report(int done, const char* ended_early) {
     if (B.csv) {
         f = open_out("bench_frames.csv", "w");
         if (f != NULL) {
-            fprintf(f, "frame,phase,us,hash_us,swaps,reads,wait_us,full_us,sync_us,busy_us,piped,helped,hash,chain\n");
+            fprintf(f, "frame,phase,us,hash_us,swaps,reads,wait_us,full_us,sync_us,busy_us,piped,helped,banded,hash,chain\n");
             for (int k = 0; k < done; k++) {
                 const frame_t* r = &B.rec[k];
-                fprintf(f, "%d,%c,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%08x,%08x\n", k, r->phase, (unsigned)r->us,
+                fprintf(f, "%d,%c,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%08x,%08x\n", k, r->phase, (unsigned)r->us,
                         (unsigned)r->hash_us, (unsigned)r->swaps, (unsigned)r->reads, (unsigned)r->wait_us, (unsigned)r->full_us,
                         (unsigned)r->sync_us, (unsigned)r->busy_us, (unsigned)r->piped, (unsigned)r->helped,
-                        (unsigned)r->hash, (unsigned)r->chain);
+                        (unsigned)r->banded, (unsigned)r->hash, (unsigned)r->chain);
             }
             fclose(f);
         }
@@ -729,6 +739,8 @@ static void close_frame(int64_t now) {
     r->busy_us  = (uint32_t)(c.busy - B.at_start.busy);
     r->piped    = (uint32_t)(c.piped - B.at_start.piped);
     r->helped   = (uint32_t)(c.helped - B.at_start.helped);
+    r->banded   = (uint32_t)(c.banded - B.at_start.banded);
+    r->sessions = (uint32_t)(c.sessions - B.at_start.sessions);
     r->hash     = B.frame_hash;
     r->chain    = B.chain;
     r->phase    = phase_of(B.frame);

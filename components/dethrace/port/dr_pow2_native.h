@@ -27,6 +27,7 @@
 //     original also leaves scratch0 and scratch1.
 // The registers are not written back: the callers set them again first
 // (the originals use local registers already).
+// A line outside the band (port/dr_band.h) skips only its pixel loop.
 //
 // DR_POW2_CHECK (host test builds): every 13th call runs both versions from
 // the same state, on the same buffers, and compares the workspace and the
@@ -35,6 +36,8 @@
 
 #include <stdint.h>
 #include <string.h>
+
+#include "dr_band.h"
 
 static inline __attribute__((always_inline)) void dr_p2_draw(uint32_t* minorX, const uint32_t* d_minorX,
                                                            int32_t* halfCount, int pow2, const int backward,
@@ -91,36 +94,38 @@ static inline __attribute__((always_inline)) void dr_p2_draw(uint32_t* minorX, c
             if (lit) {
                 scratch1 = depAddr;
             }
-            uint32_t z  = (s_z >> 16) | (s_z << 16);
-            uint32_t cu = s_u, cv = s_v, ci = s_i;
-            do {
-                const uint32_t idx   = ((cu >> 16) & mask) | ((cv >> vshift) & vmask);
-                uint16_t*      dp    = (uint16_t*)(depth + (uint32_t)(depAddr + (n << 1)));
-                const uint32_t texel = tex[idx];
-                if ((uint16_t)z <= *dp && texel != 0) {
-                    uint8_t out = (uint8_t)texel;
-                    if (lit) {
-                        out = shade[(idx & 0xffff0000u) | (((ci >> 16) & 0xff) << 8) | texel];
+            if (!DR_BAND_OUT(scanAddress)) {  // port/dr_band.h
+                uint32_t z  = (s_z >> 16) | (s_z << 16);
+                uint32_t cu = s_u, cv = s_v, ci = s_i;
+                do {
+                    const uint32_t idx   = ((cu >> 16) & mask) | ((cv >> vshift) & vmask);
+                    uint16_t*      dp    = (uint16_t*)(depth + (uint32_t)(depAddr + (n << 1)));
+                    const uint32_t texel = tex[idx];
+                    if ((uint16_t)z <= *dp && texel != 0) {
+                        uint8_t out = (uint8_t)texel;
+                        if (lit) {
+                            out = shade[(idx & 0xffff0000u) | (((ci >> 16) & 0xff) << 8) | texel];
+                        }
+                        *dp                                = (uint16_t)z;
+                        colour[(uint32_t)(colAddr + n)]    = out;
                     }
-                    *dp                                = (uint16_t)z;
-                    colour[(uint32_t)(colAddr + n)]    = out;
-                }
-                if (backward) {
-                    const uint32_t cf = z < dzx;
-                    z                 = z - dzx - cf;
-                    ci -= dix;
-                    cv -= dvx;
-                    cu -= dux;
-                    n--;
-                } else {
-                    z += dzx;
-                    z += z < dzx;
-                    ci += dix;
-                    cv += dvx;
-                    cu += dux;
-                    n++;
-                }
-            } while (backward ? (int32_t)n >= 0 : (int32_t)n <= 0);
+                    if (backward) {
+                        const uint32_t cf = z < dzx;
+                        z                 = z - dzx - cf;
+                        ci -= dix;
+                        cv -= dvx;
+                        cu -= dux;
+                        n--;
+                    } else {
+                        z += dzx;
+                        z += z < dzx;
+                        ci += dix;
+                        cv += dvx;
+                        cu += dux;
+                        n++;
+                    }
+                } while (backward ? (int32_t)n >= 0 : (int32_t)n <= 0);
+            }
         }
         xm_f += dxmf;
         const int carry = xm_f < dxmf;

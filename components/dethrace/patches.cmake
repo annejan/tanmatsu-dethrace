@@ -27,7 +27,7 @@
 # after a scan line, and its callers set them again after it; the native
 # scan lines do not touch the global ones.
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c
-    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\""
+    "#include \"x86emu.h\"" "#include \"x86emu.h\"\n#include \"dr_x87_local.h\"\n#define DR_BAND_DEFINE\n#include \"dr_band.h\""
     "static inline void TrapeziumRender_ZPT_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fogging, tBlend_enabled blend) {"
     "static inline void TrapeziumRender_ZPT_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fogging, tBlend_enabled blend) {\n    DR_REGS_IN"
     "static inline void TrapeziumRender_ZPTI_I8_D16(int dirn, tSize_specific_params *sized_params, tFog_enabled fog, tBlend_enabled blend) {"
@@ -88,15 +88,23 @@ dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8p2ulb.c
     "FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n\tDR_P2_END")
 
 # The same start in the triangle functions for textures of any width
-# (zb8awtm.c, three of them) and without a texture (zb8.c).
+# (zb8awtm.c, three of them) and without a texture (zb8.c). A scan line
+# outside the band of port/dr_band.h skips its pixels (DR_BAND_JG_D).
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8awtm.c
-    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\""
+    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\"\n#include \"dr_band.h\""
+    "ALL:JG_D(ecx.int_val, lineDrawn, direction)" "DR_BAND_JG_D(ecx.int_val, lineDrawn, direction)"
     "ALL:FILD(WORK_COLOUR_BASE)" "DR_ADDR_OPEN(WORK_COLOUR_BASE, WORK_DEPTH_BASE)\n    FILD(WORK_COLOUR_BASE)"
     "ALL:FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n    DR_ADDR_CLOSE")
 dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/zb8.c
-    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\""
+    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_p2_addr.h\"\n#include \"dr_band.h\""
+    "JG_D(ecx.int_val, lineDrawn, direction)" "DR_BAND_JG_D(ecx.int_val, lineDrawn, direction)"
     "// fild work.colour.base" "DR_ADDR_OPEN(0, 0)\n    // fild work.colour.base"
     "ALL:FSTP64(&workspace.depthAddress_double)" "FSTP64(&workspace.depthAddress_double)\n    DR_ADDR_CLOSE")
+
+# The same band test in the lit triangles without a texture.
+dr_patched_copy(lib/BRender-v1.3.2/drivers/pentprim/fti8_piz.c
+    "#include \"common.h\"" "#include \"common.h\"\n#include \"dr_band.h\""
+    "JG_D(ebp.int_val, no_pixels, dirn)" "DR_BAND_JG_D(ebp.int_val, no_pixels, dirn)")
 
 # Triangles drawn on the second core (port/dr_pipe.c): match.c hands the
 # blocks of its primitive tables to the pipeline.

@@ -9,7 +9,14 @@
 // DR_ZPT_CHECK (host test builds): every scan line is drawn by both, from the
 // same buffers and the same work.tsl, and the pixels, the depth values and
 // work.tsl after it are compared.
+//
+// A scan line outside the band (port/dr_band.h) is not drawn. A scan line
+// writes only pixels and work.tsl fields that the trapezium code does not
+// read (it reads work.tsl.source, which it writes itself), so the lines
+// after it are the same.
 #pragma once
+
+#include "dr_band.h"
 
 static inline void ScanlineRender_ZPTI_I8_D16_emulated(int dirn, tSize_specific_params* sized_params, int udirn,
                                                        int vdirn, tFog_enabled fogging, tBlend_enabled blend);
@@ -152,6 +159,9 @@ static void dr_zpt_check(const char* name, dr_zpt_fn native, dr_zpt_fn emulated,
 
 static inline void ScanlineRender_ZPT_I8_D16(int dirn, tSize_specific_params* sized_params, int udirn, int vdirn,
                                              tFog_enabled fogging, tBlend_enabled blend) {
+    if (DR_BAND_OUT(workspace.scanAddress)) {
+        return;
+    }
     if (fogging == eFog_yes) {  // not implemented upstream either
         ScanlineRender_ZPT_I8_D16_emulated(dirn, sized_params, udirn, vdirn, fogging, blend);
         return;
@@ -161,6 +171,9 @@ static inline void ScanlineRender_ZPT_I8_D16(int dirn, tSize_specific_params* si
 
 static inline void ScanlineRender_ZPTI_I8_D16(int dirn, tSize_specific_params* sized_params, int udirn, int vdirn,
                                               tFog_enabled fogging, tBlend_enabled blend) {
+    if (DR_BAND_OUT(workspace.scanAddress)) {
+        return;
+    }
     if (fogging == eFog_yes || blend == eBlend_yes) {
         ScanlineRender_ZPTI_I8_D16_emulated(dirn, sized_params, udirn, vdirn, fogging, blend);
         return;
