@@ -89,7 +89,8 @@ run the tests in parallel.
 4. `host_targets.cmake` runs at the end of upstream's top CMakeLists.txt.
    It makes the same parts as the badge's "second core's drawing objects"
    section:
-   - It adds `host_extra.c` to `dethrace`.
+   - It adds `host_extra.c` and `port/dr_token.c` to `dethrace`, with
+     `-Wl,--wrap=BrTokenSize`, as on the badge.
    - It runs `tools/gen_pipe_list.py` on the patched set-up and drawing
      files.
    - It compiles `dr_pipe.c` with pentprim's own include folders,
@@ -101,8 +102,9 @@ run the tests in parallel.
    - It links `dethrace_pipe` from dethrace's objects and libraries with
      `-Wl,--wrap` for every set-up function, `DepthEffect`,
      `BrZbSceneRenderBegin`, `BrZbSceneRenderAdd`, `BrZbSceneRenderEnd`,
-     `BrZbSceneRender`, `BrZbModelRender` and `BrDbModelRender`, and with
-     pthreads.
+     `BrZbSceneRender`, `BrZbModelRender`, `BrDbModelRender`,
+     `RenderAFrame`, `BrPixelmapRectangleFill` and `BrPixelmapFill`, and
+     with pthreads.
 
    When the badge's object list or wrap list changes, change
    `host_targets.cmake` too.
@@ -135,6 +137,13 @@ about 85 s into the drive, unless the car earns time (the screen is then
 black or says OUT OF TIME): `HOST_DRIVE=76 HOST_COCKPIT=1 HOST_STEER=1`
 drives a whole race, the second half in the cockpit, and the last
 screenshot shows the cockpit.
+
+With `HOST_VIEWS=1` the race goes on for about 40 s more, through the
+views: the cockpit (C) with the mirror, the mirror off and on again (M),
+the map (Tab), the outside view, the menu (Escape), and the cockpit to the
+end, steering left and right in between. More screenshots:
+`shots/ht_<tag>_cockpit.png`, `_nomirror`, `_map` and `_menu`. A test then
+takes about 120 s.
 
 Output, under `$HOST_OUT` (default `/tmp/dethrace-host`, never in the
 repository):
@@ -177,7 +186,12 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ`. Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
 | `DR_POW2_CHECK` | `HOST_CFLAGS=-DDR_POW2_CHECK build.sh <dir>`, run `dethrace` | every 2000 compared calls: `pow2 check <name>: N compared, D differ`. Each failure (first 5): `pow2 check: <name> differs (...)` | `0 differ` |
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
-| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site |
+| `DR_CLEAR_CHECK` | `build.sh <dir> -DDR_CLEAR_CHECK`, run `dethrace_pipe` | `clear check: N fills queued, F frames compared both ways (M of them mirror fills), S skipped, D differ (...), T with the depth buffer changed while the fill was queued; ...`. Each failure: `clear check: a frame of n jobs differs` | `0 differ` and `0 with the depth buffer changed` |
+| `DR_CLEAR_CHECK` with `DR_CLEAR_NEG` | `build.sh <dir> -DDR_CLEAR_CHECK -DDR_CLEAR_NEG` | as above | must fail: the queued fills leave one row out (3852 of 5062 frames differed in one race, every mirror fill among them) |
+| `DR_CLEAR_CHECK` with `DR_CLEAR_WRITENEG` | `build.sh <dir> -DDR_CLEAR_CHECK -DDR_CLEAR_WRITENEG` | as above | must fail: the game writes one byte of the depth buffer after it queues a fill. The queued fill covers that byte, so the frames still compare equal; only the count `with the depth buffer changed` sees it |
+| `DR_TOKEN_CHECK` | `HOST_CFLAGS=-DDR_TOKEN_CHECK build.sh <dir>`, run `dethrace` | `token check: 65536 tokens checked twice, N calls in the game compared, D differ`. Each failure (first 10): `token check: token t size s, the real function says r` | `0 differ` |
+| `DR_TOKEN_CHECK` with `DR_TOKEN_NEG` | `HOST_CFLAGS="-DDR_TOKEN_CHECK -DDR_TOKEN_NEG" build.sh <dir>` | as above | must fail: one table entry one byte too big |
+| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative control: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill` |
 
 What the modes do:
 
@@ -217,7 +231,21 @@ What the modes do:
   queued, so a `DR_PIPE_SYNC` is missing. The other faults are accesses
   to data that shares a page with a buffer. They are not bugs. Resolve
   the addresses with `addr2line -f -e <build dir>/build/dethrace_pipe
-  <pc>`.
+  <pc>`. While a depth fill is queued outside a scene (`dr_pipe.c`,
+  `depth_fill()`), only the depth buffer is protected, and an access to
+  its pages outside the buffer does not flush: the page is opened for one
+  instruction (the trap flag) and closed again. So the whole window up to
+  the next flush is watched. `alone` counts the faults while the fill was
+  the only job queued.
+- `DR_CLEAR_CHECK`: no second thread. When a depth fill is queued, the
+  real fill also runs at once on the same buffer and its result is kept,
+  then the buffer is put back. At the next wait the queued jobs are drawn
+  twice from the same buffers: in order with the queued fill, and without
+  it from the kept result (as without the queue). The back screen and the
+  depth buffer must come out the same.
+- `DR_TOKEN_CHECK`: at the first call every token 0 to 65535 is looked up
+  twice, with the table empty and filled, then every call in the race,
+  and each result is compared with the real `BrTokenSize()`.
 
 A new check must fail at least once, so prove it with a negative control.
 `HC_NEG` is one. For the pipe check, build the `c1_` copy from an old or a
@@ -260,7 +288,8 @@ from the same source. These are the differences, and why they are there:
     (`port/dr_input.c`);
   - `DoInterfaceScreen`: the game controller's menu layout
     (`port/dr_pad.c`);
-  - `BrTokenType`: a cache in front of BRender's token list
+  - `BrTokenType`: a cache in front of BRender's token list (the
+    `BrTokenSize` table, `port/dr_token.c`, is in the rig)
     (`port/dr_os.c`), with the same results;
   - `sqrt`: `port/dr_sqrt.c`, correctly rounded, so the bits are the same
     as glibc's `sqrt` on the PC. `tools/sqrt_test.c` compared 2.1 G

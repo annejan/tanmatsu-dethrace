@@ -211,6 +211,7 @@ set(port_srcs
     ${P}/dr_pad.c
     ${P}/dr_sqrt.c
     ${P}/dr_os.c
+    ${P}/dr_token.c
     ${P}/dr_audio.c
     ${P}/dr_cd.c
     ${P}/dr_files.c
@@ -338,7 +339,10 @@ target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
 
 # The game task's half: each set-up stops the triangle function once it is
 # done, and the render calls mark where triangles may be queued.
-foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender)
+# RenderAFrame, BrPixelmapRectangleFill and BrPixelmapFill: the frame's
+# depth clears are queued too.
+foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender
+        RenderAFrame BrPixelmapRectangleFill BrPixelmapFill)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 
@@ -347,9 +351,10 @@ endforeach()
 # driving keys on the arrows (port/dr_input.c). fread: the profiler's file
 # marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
 # BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
+# BrTokenSize: its results in a table (port/dr_token.c).
 # DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
 # sqrt: correctly rounded with integer steps, not bit by bit (port/dr_sqrt.c).
-foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType
+foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType BrTokenSize
         DoInterfaceScreen sqrt
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
