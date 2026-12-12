@@ -367,7 +367,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    Version 0.1.0 = build 32 (tag v0.1.0, 04538eb). Release build and the
    CI binary played on the badge ("perfect race", "played great").
    App repository: Nicolai-Electronics/app-repository#291, checks green.
-33. (not yet on the badge) Branch speed: five speed tracks on main, merged
+33. Branch speed: five speed tracks on main, merged
    one at a time. statecopy (core 1 gets only the set-up fields its
    drawing reads, port/dr_state_lists.h), frame (the frame's depth fills
    as core-1 call jobs; BrTokenSize in a table), present (the 8-bit to
@@ -416,6 +416,26 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    result lines, and a trap run's site lines pushed the "trap:" summary
    out; it now prints the summary, the number of sites and the failing
    ones.
+   Badge, bench frames=600 (release, volume 10): 19.53 to 19.59 fps
+   outside, 17.69 to 17.75 in the cockpit; v0.1.0 15.36 to 15.39 and
+   13.80 to 13.82 (+27%). Waits 12.4 ms a frame instead of 18.2; core 1
+   busy 27.5 ms instead of 38.5. But in 8 of 11 races some pictures
+   differed, in a few repeatable variants (the game state did not). The
+   best races equalled v0.1.0's chain a1988fcd, so the speed tracks change
+   no pixel on the badge either.
+34. (bench only) dr-cd on core 0 at priority 6 (above the game), its ring
+   and arena allocated at start-up: 18.6 fps, 3 of 4 races still varied.
+   Pinned at priority 3 with lazy allocation ("cd0"): 3 of 3 the same,
+   19.62 to 19.65 fps. An FPU self-test (bench option fputest) found the
+   lazy FPU switch sound: 10023 interruptions, 0 wrong results.
+35. The variants' cause, found on the PC with a heap shuffle: prepmesh.c
+   sorted a model's face groups by material pointer, so the heap layout
+   chose the draw order (ea7fcf6, the fix; 6bace6d, gCosine_array one
+   float longer, DR_HEAP_SHUFFLE). dr-cd at priority 3 on core 0. Bench
+   options dump, lag and fputest. Badge, 3 races: chain 98f89783 every
+   time, 19.73 to 19.75 fps outside, 17.83 to 17.84 in the cockpit. 136
+   frames differ from a1988fcd, all from the new face order (137 on the
+   PC).
 
 ## Lessons for the skill
 
@@ -574,3 +594,25 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   folder, run the same options in both, and compare the chains. Source:
   port/dr_bench.c, docs/bench.md (build 33). Badge: not yet. Belongs:
   diagnostics.md.
+- The engine sorted a model's face groups by material pointer (prepmesh.c),
+  so the heap layout chose the draw order of faces at the same depth. On
+  the badge, a task that allocates at its own time (the music loader)
+  changed the pictures from run to run, in a few discrete variants: 8 of
+  11 races of build 33. The PC found it only with a heap shuffle
+  (DR_HEAP_SHUFFLE in tools/host/host_extra.c); ASan and valgrind found
+  nothing in that sort. One layout even changed the game state:
+  ModelPickBox() collects collision faces in group order up to max_face.
+  Source: ea7fcf6, 6bace6d. Badge: yes (the variants). Belongs:
+  symptoms.md.
+- To test a claim of FPU state lost at a task switch on the rev < 3 P4,
+  a victim task repeats a fixed float chain and compares it bit by bit,
+  while a timer wakes a float-heavy task on the same core every 997 µs:
+  10 s, 2126 chains, 10023 interruptions, 0 wrong, fcsr never changed. The
+  lazy FPU switch is sound. Source: port/dr_fputest.c. Badge: yes.
+  Belongs: diagnostics.md.
+- A test task that never blocks, on the core of its caller, hangs the
+  badge: the caller, the SD log's writer and the idle task get no time.
+  JTAG brings it back with nobody at the badge: halt, set cpu0's pc to
+  bsp_device_restart_to_launcher, resume both, BADGELINK. DTR/RTS only
+  restart the same app. Source: dr_fputest.c (first version); recipe from
+  the DOSBox session. Badge: yes. Belongs: shared-badge.md.

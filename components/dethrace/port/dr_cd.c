@@ -56,12 +56,14 @@ static const char TAG[] = "dr-cd";
 #define BUF_FRAMES 256
 // Decoded frames ahead of the audio task, a power of two.
 #define RING_FRAMES (32 * 1024)
-// The loader task's priority on the game core: below the game task (5)
-// while ahead. The audio task (10) raises it above the game when the ring
-// is less than a quarter full (a task that gets no time cannot raise its
-// own); the loader lowers it again past half full.
+// The loader task's priority on the game core: below the game task (5),
+// always. It runs while the game waits for the second core (about 12 ms a
+// frame). The audio task (10) raises it from PRIO_AHEAD to PRIO_LOW when
+// the ring is less than a quarter full (a task that gets no time cannot
+// raise its own); the loader lowers it again past half full. Above the game
+// (6, build 34) it cost one frame a second: 18.6 fps against 19.6.
 #define PRIO_AHEAD 1
-#define PRIO_LOW   6
+#define PRIO_LOW   3
 
 static SemaphoreHandle_t lock;     // guards the ring's reset and the state below
 static stb_vorbis*       decoder;  // the loader task's own
