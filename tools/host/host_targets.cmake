@@ -10,6 +10,11 @@
 # core's drawing objects"): keep the two in step.
 
 target_sources(dethrace PRIVATE ${DR_HOST}/host_extra.c)
+# BrTokenSize() in a table, as on the badge (port/dr_token.c; its check mode
+# DR_TOKEN_CHECK comes through HOST_CFLAGS). Before the copy of dethrace's
+# link options to dethrace_pipe below.
+target_sources(dethrace PRIVATE ${DR_PORT}/dr_token.c)
+target_link_options(dethrace PRIVATE -Wl,--wrap=BrTokenSize)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
