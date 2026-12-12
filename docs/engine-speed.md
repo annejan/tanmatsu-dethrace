@@ -96,6 +96,7 @@ crowded scene draw more triangles.
 | 32 | The game core draws queued triangles while it waits, when their screen box overlaps no earlier triangle not yet drawn | each batch drawn in order and out of order on the PC, compared: 43750 batches, 0 differ; changed pixels all inside the box | core 0 draws 2 to 10% of the triangles; waits 12 to 22 ms a frame instead of 12 to 29; badge: 10 to 20 fps, most of the time 15 to 18 (version 0.1.0) |
 | 33 | Core 1 copies only the set-up fields it reads; the frame's depth fills and the RGB565 conversion on core 1; the unlit perspective scan line by hand | the bench's hash chain of every picture, with and without the changes, on the PC and on the badge: the same | waits 12.4 ms a frame instead of 18.2; badge bench: 15.4 to 19.6 fps outside, 13.8 to 17.7 in the cockpit (+27%) |
 | 35 | A model's face groups in their own order, not by heap address | the bench: the same chain in every race and every heap layout | the pictures no longer change from run to run; badge bench: 19.7 fps outside, 17.8 in the cockpit |
+| 38 | The car shadows' scenes do not wait at their end; smoke, sparks and 3D lines are jobs for the second core | the bench's hash chain on the PC and on the badge: the same; each smoke and spark line also drawn at once into copies, compared: 0 differ | the 4.5 ms wait at the smoke moved to the scene end; badge bench: 20.0 fps outside, 17.8 in the cockpit |
 
 ## The techniques
 

@@ -436,7 +436,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    time, 19.73 to 19.75 fps outside, 17.83 to 17.84 in the cockpit. 136
    frames differ from a1988fcd, all from the new face order (137 on the
    PC).
-36a. (not yet on the badge) Lazy ends of render calls: the car shadows'
+36a. Lazy ends of render calls: the car shadows'
    scenes no longer wait for core 1 at their end (port/dr_pipe.c
    dr_pipe_lazy(), DR_PIPE_LAZY around RenderShadows() in graphics.c;
    bench option lazy=0 turns it off). Each car's shadow is a scene of its
@@ -483,7 +483,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    Badge: to do, bench lazy=1 against lazy=0 (A, B, A, B). The shadows'
    waits are a part of the 2.9 ms "end"; less comes back where core 1 is
    the limit in the main scene (its queue fills sooner).
-36b. (not yet on the badge) Smoke and the 3D lines as jobs for core 1
+36b. Smoke and the 3D lines as jobs for core 1
    (port/dr_spark.h), not a wait. Measured first on the PC (bench, 731
    frames, a counter on dr_pipe_sync() by caller): SmokeCircle() from
    RenderSmoke 411 times (216 waited), DrawLine3D() from RenderSparks 2400
@@ -521,6 +521,27 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    with the smoke on it. What overlaps is the game core's work from the
    smoke to the scene end (the sparks, the rays, BrZbSceneRenderEnd).
    Release app 0x1bd650.
+38. Merge of 36a and 36b (b7b824d). PC, merged tree: chains 22edbbfe
+   (320x200: dethrace_pipe, dethrace_present, the defer check build, the
+   trap build) and 45715068 (640x480); present check 731, 0 differ; defer
+   check 369 compared, 0 differ; trap 529253 faults, 62 sites, 0 exact.
+   Badge, release 0x1bd5c0, bench frames=600, A B A B A (lazy=1, lazy=0):
+   chain 98f89783 in all 5 races. lazy=1: 20.03 to 20.05 fps outside,
+   17.78 to 17.79 in the cockpit; waits 11.9 ms a frame (full 5.3 to 5.4,
+   sync 0.0, end 6.5 to 6.6). lazy=0: 19.74 to 19.75 and 17.78 to 17.79;
+   waits 12.3 (full 5.3, sync 0.0, end 7.0). Build 35 was 19.74 and 17.83,
+   waits 12.3 (4.9, 4.5, 2.9). So the smoke and line jobs (36b) moved the
+   4.5 ms "sync" wait to the scene's end and gained nothing; the lazy
+   shadows (36a) gave 1.5% outside and nothing in the cockpit. Core 1 is
+   busy 27.7 ms of a 50 ms frame: the waits are the game core waiting at
+   the main scene's end for core 1 to finish, then core 1 idles while the
+   game core does the 2D drawing and the next frame's game logic.
+   The first two badge series of this build ran an old app: build/tanmatsu
+   holds the last debug build, the release build is in
+   build/tanmatsu-release; and the launcher reinstalls the SD card's copy
+   of the app over an AppFS upload. The old app has no bench mode, so it
+   stayed in the menus (and ignores BADGELINK there): back to the launcher
+   over JTAG.
 
 ## Lessons for the skill
 
