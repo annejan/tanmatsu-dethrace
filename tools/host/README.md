@@ -216,7 +216,9 @@ compare the chains of the same options there and here.
 ## Check modes
 
 Each check mode prints its report to stderr. Most print it at exit, and
-`hosttest.sh` prints the lines from the log. Every binary also prints
+`hosttest.sh` prints the lines from the log. Of the trap's sites it
+prints only their number and the sites with `exact` faults (the log has
+them all). Every binary also prints
 `x87_slow_adds N` at exit (`host_extra.c`). N must be 0: no operation on
 the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 

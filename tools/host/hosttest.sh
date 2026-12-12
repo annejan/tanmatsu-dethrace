@@ -268,4 +268,12 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|state check|state lists used|wait check|clear check|token check|zpt check|zpt paths|pow2 check|p2 addr check|addr check|trap|present (check|textf|trap)|x87_slow_adds)' "$LOG" | tail -24
+grep -E '^(pipe check|help check|state check|state lists used|wait check|clear check|token check|zpt check|zpt paths|pow2 check|p2 addr check|addr check|trap:|present (check|textf)|x87_slow_adds)' "$LOG" | tail -24
+# The trap's sites (often more than a hundred): their number, and only
+# the ones that fail, so that no site line pushes a result out above.
+SITES=$(grep -c '^trap site' "$LOG")
+if [ "$SITES" -gt 0 ]; then
+    echo "trap sites: $SITES, $(grep '^trap site' "$LOG" | grep -vc ' exact=0 ') with exact > 0"
+    grep '^trap site' "$LOG" | grep -v ' exact=0 ' | head -10
+fi
+grep '^present trap site' "$LOG" | head -10 || true
