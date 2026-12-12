@@ -810,8 +810,18 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    nvs_flash_init(), so the code moved out of IRAM does not matter there.
    Note: an sdkconfig_* file keeps its values over changed defaults; after
    this change delete the local sdkconfig_tanmatsu* files once.
+   Version 0.2.0 = build 41 (tag v0.2.0, d61e81d; main fast-forwarded to
+   speed). The human was in bed: no play of the release build. Instead
+   two unattended bench races of the CI binary (volume 10%): 22.53/20.26
+   and 22.55/20.27 fps, chain 98f89783; a webcam photo showed the race in
+   the cockpit view. AppFS was full (another app had removed Carmageddon):
+   Amiga lent its room, and I removed Carmageddon again after the races.
+   App repository: Nicolai-Electronics/app-repository#296, checks green.
 
 ## Lessons for the skill
+
+- Time a webcam photo of a bench race from the start of the race, not from the install: the 600-frame bench race ends about 60 s after the app starts, and a photo at 110 s showed the launcher. Source: badge/photo-v020ci.jpg vs photo-race-2.jpg (50 s). Badge: yes. Belongs: tanmatsu unattended.md.
+- On a shared badge AppFS fills up between runs: check appfs_list before an unattended run, ask a peer to lend its room, and give the room back after the run. Source: v0.2.0 release, 2026-12-12. Badge: yes. Belongs: shared-badge.md.
 
 - pdMS_TO_TICKS(n) is 0 for n below one tick (10 ms at the default
   CONFIG_FREERTOS_HZ 100): a queue wait with it is a busy loop. On core 1
