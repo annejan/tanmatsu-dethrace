@@ -207,6 +207,7 @@ set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include
 set(port_srcs
     ${P}/dr_tanmatsu.c
     ${P}/dr_platform.c
+    ${P}/dr_present.c
     ${P}/dr_input.c
     ${P}/dr_pad.c
     ${P}/dr_sqrt.c
@@ -349,6 +350,13 @@ endforeach()
 # BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
 # DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
 # sqrt: correctly rounded with integer steps, not bit by bit (port/dr_sqrt.c).
+# RenderAFrame and BRender's pixelmap writers: the game waits there for the
+# conversion of the last frame on core 1 (port/dr_present.c).
+foreach(sym RenderAFrame BrPixelmapFill BrPixelmapRectangleFill BrPixelmapRectangleCopy BrPixelmapCopy BrPixelmapLine
+        BrPixelmapPixelSet BrPixelmapText BrPixelmapTextF BrPixelmapFree)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
+endforeach()
+
 foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType
         DoInterfaceScreen sqrt
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)

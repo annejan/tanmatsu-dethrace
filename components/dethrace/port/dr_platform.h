@@ -15,8 +15,13 @@ extern "C" {
 typedef struct {
     uint32_t frames;      // pictures the game swapped
     uint64_t game_us;     // time between swaps, without convert and wait
-    uint64_t convert_us;  // 8-bit to RGB565
+    uint64_t convert_us;  // 8-bit to RGB565 on the game core
     uint64_t wait_us;     // waiting for a free picture and the frame limit
+    // The swaps inside RenderAFrame(), converted on core 1 (dr_present.h).
+    uint32_t deferred;         // swaps converted on core 1
+    uint64_t c1_convert_us;    // 8-bit to RGB565 on core 1
+    uint64_t c1_wait_us;       // core 1 waiting for a free picture
+    uint64_t c1_wait_game_us;  // the game waiting for core 1 to finish (in game_us)
 } dr_frame_stats_t;
 
 // Copies the counters since the last call and starts them again.

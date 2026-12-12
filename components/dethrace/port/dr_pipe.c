@@ -925,6 +925,9 @@ void dr_pipe_hook(brp_block* block) {
 
 void dr_pipe_hook_tables(void (*hook)(brp_block*));
 
+// Weak: the PC builds without port/dr_present.c have none.
+void dr_present_render(void) __attribute__((weak));
+
 static void enter(void) {
     if (!ready) {
         ready = start_worker() ? 1 : -1;
@@ -936,6 +939,11 @@ static void enter(void) {
         }
     }
     if (depth++ == 0) {
+        // A render call draws into the colour buffer: the conversion of
+        // the last frame on core 1 must be done (port/dr_present.h).
+        if (dr_present_render) {
+            dr_present_render();
+        }
         inside_since = now_us();
     }
 }
