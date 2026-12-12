@@ -11,6 +11,8 @@
 #                        patched by components/dethrace/patches.cmake
 #   build/dethrace       upstream's game with the patches (SDL2, x86-64)
 #   build/dethrace_pipe  the same with the two-core pipeline (port/dr_pipe.c)
+#   build/dethrace_present  dethrace_pipe with the conversion on the second
+#                        core and its check (present_check.c)
 #
 # Environment:
 #   HOST_CFLAGS="-DDR_ZPT_CHECK ..."  extra flags for every file. They go
@@ -19,6 +21,9 @@
 #                        dr_pipe.c first: the page-protection trap.
 #   HC_NEG=1             negative control for DR_HELP_CHECK: the box
 #                        overlap test of dr_pipe.c always says "no overlap".
+#   PRESENT_CFLAGS="..." extra flags for port/dr_present.c and
+#                        present_check.c in dethrace_present (the negative
+#                        controls of the conversion check).
 # The patch step and the copy are redone every time; ninja then builds only
 # what changed.
 
@@ -79,7 +84,8 @@ fi
 cmake -S "$BD/src" -B "$BD/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DCMAKE_PROJECT_dethrace_INCLUDE="$R/tools/host/host.cmake" \
     -DDR_REPO="$R" -DDR_REPLAY_BYTES="$REPLAY" -DDR_HOST_CFLAGS="${HOST_CFLAGS:-}" \
-    -DDR_PIPE_SRC="$BD/pipe/dr_pipe.c" -DDR_PIPE_CFLAGS="$PIPE_CFLAGS" > "$BD/cmake.log" 2>&1 \
+    -DDR_PIPE_SRC="$BD/pipe/dr_pipe.c" -DDR_PIPE_CFLAGS="$PIPE_CFLAGS" -DDR_PRESENT_CFLAGS="${PRESENT_CFLAGS:-}" \
+    > "$BD/cmake.log" 2>&1 \
     || { tail -30 "$BD/cmake.log"; exit 1; }
-ninja -C "$BD/build" dethrace dethrace_pipe > "$BD/ninja.log" 2>&1 || { grep -E 'error|FAILED' "$BD/ninja.log" | head -30; exit 1; }
-echo "built $BD/build/dethrace and $BD/build/dethrace_pipe (dr_pipe.c: ${PIPE_CFLAGS:-no extra flags}${PIPE_SCAN:+, PIPE_SCAN=$PIPE_SCAN}${HC_NEG:+, HC_NEG}; all files: ${HOST_CFLAGS:-no extra flags})"
+ninja -C "$BD/build" dethrace dethrace_pipe dethrace_present > "$BD/ninja.log" 2>&1 || { grep -E 'error|FAILED' "$BD/ninja.log" | head -30; exit 1; }
+echo "built $BD/build/dethrace, dethrace_pipe and dethrace_present (dr_pipe.c: ${PIPE_CFLAGS:-no extra flags}${PIPE_SCAN:+, PIPE_SCAN=$PIPE_SCAN}${HC_NEG:+, HC_NEG}; dr_present.c: ${PRESENT_CFLAGS:-no extra flags}; all files: ${HOST_CFLAGS:-no extra flags})"

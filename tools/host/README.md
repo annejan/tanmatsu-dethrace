@@ -41,6 +41,7 @@ script makes:
 | `<build dir>/src/` | the copy of the dethrace tree, patched |
 | `<build dir>/build/dethrace` | upstream's game with the patches |
 | `<build dir>/build/dethrace_pipe` | the same with the two-core triangle pipeline (`port/dr_pipe.c`): a thread draws the triangles, as core 1 does on the badge |
+| `<build dir>/build/dethrace_present` | `dethrace_pipe` with the badge's waits for the conversion on core 1 (`port/dr_present.c`) and its check (`present_check.c`) |
 | `<build dir>/pipe/dr_pipe.c` | the copy of `port/dr_pipe.c` that is built |
 | `<build dir>/build/compile_commands.json` | every compile command |
 
@@ -54,6 +55,9 @@ Environment variables:
   path given) on the copy of `dr_pipe.c` before it is built.
 - `HC_NEG=1`: the negative control for `DR_HELP_CHECK`. The box overlap
   test in the copy of `dr_pipe.c` always says "no overlap".
+- `PRESENT_CFLAGS="..."`: extra flags for `port/dr_present.c` and
+  `present_check.c` in `dethrace_present`: the negative controls of the
+  present check.
 
 The flags after the build folder go to `dr_pipe.c` only, so they change
 only `dethrace_pipe`. Build one folder for each check mode, then you can
@@ -97,6 +101,12 @@ run the tests in parallel.
      `BrZbSceneRender`, `BrZbModelRender` and `BrDbModelRender`, and with
      pthreads.
 
+   It also links `dethrace_present`: `dethrace_pipe` plus
+   `port/dr_present.c` and `present_check.c`, with `-Wl,--wrap` for
+   `RenderAFrame`, BRender's pixelmap writers (`BrPixelmapFill`,
+   `RectangleFill`, `RectangleCopy`, `Copy`, `Line`, `PixelSet`, `Text`,
+   `TextF`, `Free`) and `PDAllocateScreenAndBack`.
+
    When the badge's object list or wrap list changes, change
    `host_targets.cmake` too.
 
@@ -118,6 +128,20 @@ move the camera). It takes three screenshots and stops the game with
 SIGTERM, so the check reports at exit get into the log. The game runs at
 640x480 (`HOST_HIRES=0`: 320x200, as on the badge), with sound into
 ALSA's null device.
+
+`HOST_KEYS="<key>:<wait> ..."` presses more keys after the screenshots
+(xdotool names), each followed by its wait in seconds. `drive:<s>` holds
+the accelerator for s seconds, `shot:<name>` takes a screenshot
+`shots/ht_<tag>_<name>.png`. Do not hold a key while a menu closes: the
+game waits until no key is down. The sequence used for the present check
+goes through the map, the cockpit and mirror, the pratcam, the screen
+size, recovery, the look keys, info, buying, a screen dump, the action
+replay, the pause menu, the load and save screens, and an aborted race
+with its summary into the next race:
+
+```
+HOST_KEYS="Tab:3 shot:map Tab:2 drive:2 c:3 shot:cockpit m:2 drive:2 m:2 c:2 p:2 p:2 minus:2 shot:smaller minus:2 equal:2 equal:2 drive:3 Insert:4 q:1 e:1 w:1 i:2 i:1 r:2 r:1 BackSpace:2 Delete:2 End:2 Next:2 shift+d:2 drive:3 KP_Enter:4 shot:replay Left:3 KP_Enter:4 shot:replayback drive:2 Escape:5 shot:esc Escape:5 shot:escback drive:2 F3:5 shot:f3 Escape:5 shot:f3back drive:2 F2:5 shot:f2 Escape:5 shot:f2back drive:3 ctrl+a:6 shot:abort Return:5 Return:5 shot:after1 Return:5 Return:5 shot:after2"
+```
 
 Output, under `$HOST_OUT` (default `/tmp/dethrace-host`, never in the
 repository):
@@ -155,6 +179,8 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ`. Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
 | `DR_POW2_CHECK` | `HOST_CFLAGS=-DDR_POW2_CHECK build.sh <dir>`, run `dethrace` | every 2000 compared calls: `pow2 check <name>: N compared, D differ`. Each failure (first 5): `pow2 check: <name> differs (...)` | `0 differ` |
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
+| Present check | `build.sh <dir>`, run `dethrace_present` (`HOST_HIRES=0` and the `HOST_KEYS` above) | `present check: N frames deferred, C compared, D differ; F faults, E inside the back buffer`, `present trap site <pc> n=N callers ...` for each write found, `present wait site n=N callers ...` for each place a window ended | `0 differ` and `0 inside the back buffer` |
+| Present check, negative controls | `PRESENT_CFLAGS="-DDR_PRESENT_NEG_FRAME -DDR_PRESENT_NEG_NOWAIT"`; `-DDR_PRESENT_NEG_PALETTE` (with `HOST_KEYS`); `-DDR_PRESENT_NEG_PIXEL=100` | as above | must fail: most frames differ and faults inside; some frames differ (the fades); exactly `1 differ` |
 | Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site |
 
 What the modes do:
@@ -171,6 +197,18 @@ What the modes do:
   rasteriser code and upstream's emulated code run on the same input,
   and the results are compared (`port/dr_zpt.h`,
   `port/dr_pow2_native.h`, `port/dr_p2_addr.h`).
+- Present check (`present_check.c`): on the badge the swap at the end of
+  `RenderAFrame()` hands the 8-bit to RGB565 conversion to core 1, and the
+  game waits for it before it changes the back buffer or the palette
+  (`port/dr_present.h`). Here, at that swap, the frame is converted once
+  with the badge's own conversion (`dr_present_convert`, the lut of
+  `dr_present_rgb565`), as the badge did before. Then the back buffer is
+  made read-only until the game's wait (`dr_present_wait()`), where the
+  frame is converted again: the latest that core 1 could read it. The two
+  pictures must be the same. A write into the back buffer before the wait
+  faults; the handler records the place (a missing wait), waits, and lets
+  the write go on. Blocks of 32 KB and more are mapped on pages of their
+  own (`mallopt`), so the back buffer shares no page with other data.
 - Trap: the worker draws only while the game task waits in a flush. While
   jobs are queued, the colour and depth buffers are `PROT_NONE`. When the
   game touches them, the `SIGSEGV` handler records the instruction and
@@ -196,6 +234,11 @@ from the same source. These are the differences, and why they are there:
 - `dethrace_pipe` draws on a pthread. On the badge, a FreeRTOS task on
   core 1 does this (the `ESP_PLATFORM` branches of `dr_pipe.c`). The job
   ring, the claim flags and `help_one()` are the same code.
+- `dethrace_present` has the badge's waits (`port/dr_present.c`), but
+  `present_check.c` in the place of `port/dr_platform.c`'s half: no task
+  on a second core converts. The check converts at the swap and at the
+  wait instead, the two ends of the time in which core 1 may read the
+  frame. The SDL platform still shows the picture.
 - `x87_slow_adds` is defined in `tools/host/host_extra.c`, which also
   prints it at exit. On the badge, `port/dr_os.c` defines it.
 - The badge's other `-Wl,--wrap` functions are not in the rig. They are

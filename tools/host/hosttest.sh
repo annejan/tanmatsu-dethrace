@@ -24,6 +24,13 @@
 #       DATA in $HOST_OUT/carma (delete it after a change of CARMA).
 #   HOST_HIRES=0                     320x200 (the badge's default) instead
 #       of 640x480.
+#   HOST_KEYS="<key>:<wait s> ..."   after the screenshots: more keys
+#       (xdotool names, ctrl+a works), each followed by its wait. For the
+#       paths of the race other than driving: map, views, menus, replay
+#       (tools/host/README.md). drive:<s> holds the accelerator for s
+#       seconds (not while other keys go down: the game waits for no key
+#       down after a menu). shot:<name> takes a screenshot,
+#       shots/ht_<tag>_<name>.png.
 
 set -uo pipefail
 
@@ -137,6 +144,20 @@ import -window root "${SHOT}_race1.png"
 sleep 4
 xdotool keyup KP_Up
 import -window root "${SHOT}_race2.png"
+if [ -n "${HOST_KEYS:-}" ]; then
+    for kw in $HOST_KEYS; do
+        case "${kw%%:*}" in
+            shot) import -window root "${SHOT}_${kw#shot:}.png" ;;
+            drive)
+                xdotool keydown KP_Up
+                sleep "${kw#drive:}"
+                xdotool keyup KP_Up
+                ;;
+            *) k "${kw%:*}" "${kw##*:}" ;;
+        esac
+    done
+    import -window root "${SHOT}_keys.png"
+fi
 
 # Stop: the check reports come from atexit() and destructors.
 if kill -0 "$GPID" 2> /dev/null; then
@@ -153,4 +174,4 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
+grep -E '^(pipe check|help check|zpt check|pow2 check|p2 addr check|addr check|trap|present|x87_slow_adds)' "$LOG" | tail -20
