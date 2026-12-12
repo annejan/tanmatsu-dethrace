@@ -207,8 +207,11 @@ no screenshots. The script waits until the game quits
 It deletes the old results of the tag first, and exits with 1 when the
 bench did not end or wrote no summary.
 A run of 600 measured frames takes about 40 s at 320x200. Two runs of one
-binary must give the same hash in every frame; so must `dethrace` and
-`dethrace_pipe`. Compare with `tools/bench_compare.py`.
+binary must give the same hash in every frame; so must `dethrace`,
+`dethrace_pipe` and `dethrace_present`. Compare with
+`tools/bench_compare.py`. A speed change must not change the chain: build
+the tree without it (another `git worktree`, its own build folder) and
+compare the chains of the same options there and here.
 
 ## Check modes
 
@@ -301,7 +304,9 @@ What the modes do:
   its pages outside the buffer does not flush: the page is opened for one
   instruction (the trap flag) and closed again. So the whole window up to
   the next flush is watched. `alone` counts the faults while the fill was
-  the only job queued.
+  the only job queued. The trap build's `dethrace_present` runs the trap
+  and the present check together: a fault outside the trap's buffers goes
+  on to the present check's handler.
 - `DR_CLEAR_CHECK`: no second thread. When a depth fill is queued, the
   real fill also runs at once on the same buffer and its result is kept,
   then the buffer is put back. At the next wait the queued jobs are drawn

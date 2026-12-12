@@ -28,7 +28,8 @@ def rep(old, new, count=1):
     s = s.replace(old, new)
 
 # Includes and the detector state, before the first function.
-anchor = 'static void* retarget_one('
+# Before the first #ifdef'd block after the job ring's globals.
+anchor = '#ifdef DR_JOB_FULL\n// Points the state'
 rep(anchor, r'''
 #include <sys/mman.h>
 #include <signal.h>

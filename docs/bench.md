@@ -157,8 +157,8 @@ DR_BENCH="frames=600" HOST_HIRES=0 HOST_OUT=<dir> tools/host/hosttest.sh <build 
 
 `tools/host/hosttest.sh` then presses no keys and waits until the game
 quits. The results are `bench_<tag>.txt` and `bench_<tag>.csv` in
-`HOST_OUT`. Both PC binaries have the bench (`dethrace` and
-`dethrace_pipe`). What differs from the badge:
+`HOST_OUT`. All the PC binaries have the bench (`dethrace`,
+`dethrace_pipe` and `dethrace_present`). What differs from the badge:
 
 - The platform is upstream's SDL2 one. Its frame limit (60 fps) uses the
   real clock and does not change the game.
@@ -183,3 +183,15 @@ Measured on the PC (2026-12-12, 600 measured frames, race 0, seed 1):
 | `dethrace_pipe` with `HC_NEG=1` (the help's overlap test broken) | 54 frames differ, the first is frame 0 |
 | `seed=2` | differs from frame 0 (other opponents) |
 | Normal game (no `DR_BENCH`), `hosttest.sh` with key presses | race reached, timer runs, `x87_slow_adds 0` |
+
+The same bench on branch speed (2026-12-12, the bench with the statecopy,
+frame, present and zpt tracks), against the bench track alone, same
+options:
+
+| Check | Result |
+|---|---|
+| `dethrace`, `dethrace_pipe` (twice) and `dethrace_present`, 320x200 | chain `62365cf6` in all four, as the bench alone |
+| `dethrace_pipe` and `dethrace_present` at 640x480 | chain `07a7ae5e`, as the bench alone |
+| `switch=100` (500 cockpit frames), `dethrace_pipe` | chain `62ac8fb7`, as the bench alone (`dethrace`) |
+| `flip=300`, `dethrace_pipe` | frame 300 differs, no other; chain `d97d14fd` |
+| `dethrace_present` runs | `present check`: 731 frames deferred, 0 differ, 0 faults |
