@@ -994,6 +994,12 @@ static int depth_fill(dr_call_fn* job, br_pixelmap* dst, br_int_32 w, br_int_32 
 #ifdef DR_CLEAR_TRAPNEG
         (void)*(volatile uint8_t*)dst->pixels;  // negative control for pipe_trap.py: a read while queued
 #endif
+#ifdef DR_CLEAR_WRITENEG
+        // Negative control for DR_CLEAR_CHECK: a write while queued. The
+        // queued fill covers it, so only the "depth buffer changed" count
+        // can see it.
+        ((volatile uint8_t*)dst->pixels)[0] ^= 1;
+#endif
         return 1;
     }
     job(dst, (void*)(intptr_t)w, (void*)(intptr_t)h, (void*)(uintptr_t)colour);
