@@ -19,6 +19,8 @@
 #                        dr_pipe.c first: the page-protection trap.
 #   HC_NEG=1             negative control for DR_HELP_CHECK: the box
 #                        overlap test of dr_pipe.c always says "no overlap".
+#   WAIT_NEG=1           negative control for DR_WAIT_CHECK: wait_for() does
+#                        not put the game task's set-up state back.
 #   STATE_NEG="work, .tsl.direction"  negative control for DR_STATE_CHECK:
 #                        that field is left out of every list of the copy
 #                        of port/dr_state_lists.h that is built.
@@ -72,6 +74,10 @@ if [ -n "${HC_NEG:-}" ]; then
     grep -q '    return a->x0 <= b->x1' "$BD/pipe/dr_pipe.c.new" || { echo "build.sh: HC_NEG: overlap test not found" >&2; exit 1; }
     sed -i 's/    return a->x0 <= b->x1/    return 0 \&\& a->x0 <= b->x1/' "$BD/pipe/dr_pipe.c.new"
 fi
+if [ -n "${WAIT_NEG:-}" ]; then
+    grep -q '^    if (help_saved) {$' "$BD/pipe/dr_pipe.c.new" || { echo "build.sh: WAIT_NEG: the restore not found" >&2; exit 1; }
+    sed -i 's/^    if (help_saved) {$/    if (0 \&\& help_saved) {/' "$BD/pipe/dr_pipe.c.new"
+fi
 # The lists of the set-up state go next to the copy (dr_pipe.c includes
 # them with quotes, so this copy comes first).
 cp "$R/components/dethrace/port/dr_state_lists.h" "$BD/pipe/dr_state_lists.h.new"
@@ -95,4 +101,4 @@ cmake -S "$BD/src" -B "$BD/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DC
     -DDR_PIPE_SRC="$BD/pipe/dr_pipe.c" -DDR_PIPE_CFLAGS="$PIPE_CFLAGS" > "$BD/cmake.log" 2>&1 \
     || { tail -30 "$BD/cmake.log"; exit 1; }
 ninja -C "$BD/build" dethrace dethrace_pipe > "$BD/ninja.log" 2>&1 || { grep -E 'error|FAILED' "$BD/ninja.log" | head -30; exit 1; }
-echo "built $BD/build/dethrace and $BD/build/dethrace_pipe (dr_pipe.c: ${PIPE_CFLAGS:-no extra flags}${PIPE_SCAN:+, PIPE_SCAN=$PIPE_SCAN}${HC_NEG:+, HC_NEG}${STATE_NEG:+, STATE_NEG=$STATE_NEG}; all files: ${HOST_CFLAGS:-no extra flags})"
+echo "built $BD/build/dethrace and $BD/build/dethrace_pipe (dr_pipe.c: ${PIPE_CFLAGS:-no extra flags}${PIPE_SCAN:+, PIPE_SCAN=$PIPE_SCAN}${HC_NEG:+, HC_NEG}${WAIT_NEG:+, WAIT_NEG}${STATE_NEG:+, STATE_NEG=$STATE_NEG}; all files: ${HOST_CFLAGS:-no extra flags})"

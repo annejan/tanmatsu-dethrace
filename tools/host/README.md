@@ -54,6 +54,9 @@ Environment variables:
   path given) on the copy of `dr_pipe.c` before it is built.
 - `HC_NEG=1`: the negative control for `DR_HELP_CHECK`. The box overlap
   test in the copy of `dr_pipe.c` always says "no overlap".
+- `WAIT_NEG=1`: the negative control for `DR_WAIT_CHECK`. `wait_for()`
+  in the copy of `dr_pipe.c` never puts the game task's set-up state
+  back.
 - `STATE_NEG="work, .tsl.direction"`: the negative control for
   `DR_STATE_CHECK`. That field is left out of every list in the copy of
   `port/dr_state_lists.h` that is built (next to the copy of
@@ -169,7 +172,8 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_HELP_CHECK` with `DR_HELP_POISON` | `build.sh <dir> -DDR_HELP_CHECK -DDR_HELP_POISON` | as `DR_HELP_CHECK`; a fault: `state check: fault at <address>, ...` | as `DR_HELP_CHECK`, and no fault |
 | `DR_STATE_CHECK` | `build.sh <dir> -DDR_STATE_CHECK`, run `dethrace_pipe` | `state check: N triangles drawn with the whole state and with the list only, D differ`, and the pipe check line. Each failure (first 10): `state check: <block> differs (poison K)`; a fault: `state check: fault at <address>, ...` and the counts | `0 differ`, no fault |
 | `DR_STATE_CHECK` with `STATE_NEG=...` | `STATE_NEG="work, .tsl.direction" build.sh <dir> -DDR_STATE_CHECK` | as above | must fail: triangles differ, or a fault |
-| `DR_WAIT_CHECK` | `build.sh <dir> -DDR_WAIT_CHECK`, run `dethrace_pipe` (with the thread) | `wait check: N waits, H of them drew, C changed the state` | `0 changed the state` |
+| `DR_WAIT_CHECK` | `build.sh <dir> -DDR_WAIT_CHECK`, run `dethrace_pipe` (with the thread) | `wait check: N waits, H of them drew, C changed the state`. Each failure (first 10): `wait check: a wait changed the state` | `0 changed the state` |
+| `DR_WAIT_CHECK` with `WAIT_NEG=1` | `WAIT_NEG=1 build.sh <dir> -DDR_WAIT_CHECK` | as above | must fail: every wait that drew changed the state |
 | `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ`. Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
 | `DR_POW2_CHECK` | `HOST_CFLAGS=-DDR_POW2_CHECK build.sh <dir>`, run `dethrace` | every 2000 compared calls: `pow2 check <name>: N compared, D differ`. Each failure (first 5): `pow2 check: <name> differs (...)` | `0 differ` |
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
