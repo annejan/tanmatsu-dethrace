@@ -152,6 +152,8 @@ no screenshots. The script waits until the game quits
 (`HOST_BENCH_TIMEOUT`, default 900 s) and copies the results to
 `$HOST_OUT/bench_<tag>.txt` (the summary line) and
 `$HOST_OUT/bench_<tag>.csv` (a row per frame, with the picture's hash).
+It deletes the old results of the tag first, and exits with 1 when the
+bench did not end or wrote no summary.
 A run of 600 measured frames takes about 40 s at 320x200. Two runs of one
 binary must give the same hash in every frame; so must `dethrace` and
 `dethrace_pipe`. Compare with `tools/bench_compare.py`.

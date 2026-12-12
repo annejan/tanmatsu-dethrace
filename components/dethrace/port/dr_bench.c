@@ -164,6 +164,8 @@ static struct {
     int        started, in_race, in_frames, finished, stalled, flipped;
     int        frame, end, go, frame_open, swaps;
     uint32_t   now_ms, tick, reads, spins;
+    // For the summary: proof that the sound and S3 hooks ran.
+    uint32_t   sound_starts, sound_untracked, s3_rands;
     uint32_t   chain, frame_hash, hash_us;
     int64_t    frame_start_us;
     uint64_t   s3_rng;
@@ -530,10 +532,11 @@ static void report(int done, const char* ended_early) {
     snprintf(line, sizeof(line),
              "bench elf=%s race=%d seed=%d period=%d warmup=%d frames=%d switch=%d hash=%d flip=%d: %s; %s; a frame: "
              "waits %.1f ms (full %.1f, sync %.1f, end %.1f), core 1 busy %.1f ms, triangles %.0f (helped %.0f); "
-             "hash chain %08x over %d frames; %u clock loops; %s",
+             "sounds %u (untracked %u), S3 random numbers %u; hash chain %08x over %d frames; %u clock loops; %s",
              elf, gProgram_state.current_race_index, B.seed, B.period, B.warmup, B.frames, B.sw, B.hash, B.flip, outside,
              cockpit, wait / m / 1000, full / m / 1000, sync / m / 1000, (double)(wait - full - sync) / m / 1000,
-             busy / m / 1000, piped / m, helped / m, (unsigned)B.chain, hashed, (unsigned)B.spins, status);
+             busy / m / 1000, piped / m, helped / m, (unsigned)B.sound_starts, (unsigned)B.sound_untracked,
+             (unsigned)B.s3_rands, (unsigned)B.chain, hashed, (unsigned)B.spins, status);
     blog("%s", line);
     FILE* f = open_out("bench.txt", "a");
     if (f != NULL) {
@@ -834,7 +837,10 @@ bench_play(void* handle, int channels, void* data, int size, int rate, int loop)
         return res;
     }
     sound_t* s = sound_of(handle, 1);
-    if (s != NULL) {
+    B.sound_starts++;
+    if (s == NULL) {
+        B.sound_untracked++;  // the table is full: it counts as not playing
+    } else {
         s->start   = B.now_ms;
         s->length  = rate > 0 ? (uint32_t)((int64_t)size * 1000 / ((int64_t)rate * (channels > 1 ? channels : 1))) : 0;
         s->loop    = loop != 0;
@@ -875,6 +881,7 @@ int dr_bench_s3_rand(void) {
     if (!B.started || B.finished) {
         return rand();
     }
+    B.s3_rands++;
     B.s3_rng = B.s3_rng * 6364136223846793005ull + 1442695040888963407ull;
     return (int)((B.s3_rng >> 33) % ((uint64_t)RAND_MAX + 1));
 }

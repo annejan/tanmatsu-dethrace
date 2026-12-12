@@ -120,12 +120,17 @@ GPID=$!
 
 # A bench race: no keys, wait until the game quits by itself.
 if [ -n "${DR_BENCH:-}" ]; then
+    # No results of an earlier run with this tag: a run that fails must
+    # not leave old files to compare.
+    rm -f "$OUT/bench_$TAG.txt" "$OUT/bench_$TAG.csv"
+    STATUS=0
     for _ in $(seq $((${HOST_BENCH_TIMEOUT:-900} * 10))); do
         kill -0 "$GPID" 2> /dev/null || break
         sleep 0.1
     done
     if kill -0 "$GPID" 2> /dev/null; then
         echo "hosttest.sh: the bench did not end in ${HOST_BENCH_TIMEOUT:-900} s" >&2
+        STATUS=1
         kill "$GPID"
         sleep 2
     fi
@@ -136,7 +141,11 @@ if [ -n "${DR_BENCH:-}" ]; then
     echo "log: $LOG"
     echo "bench: $OUT/bench_$TAG.txt $OUT/bench_$TAG.csv"
     grep -E '^(bench:|pipe check|help check|x87_slow_adds)' "$LOG" | tail -8
-    exit 0
+    if [ ! -f "$OUT/bench_$TAG.txt" ]; then
+        echo "hosttest.sh: the bench wrote no summary" >&2
+        STATUS=1
+    fi
+    exit $STATUS
 fi
 
 # A key press, then a wait (s).

@@ -50,16 +50,19 @@ numbers here are made up):
 bench elf=1a2b3c4d race=0 seed=1 period=66 warmup=131 frames=600 switch=300 hash=1 flip=-1:
 outside 299 frames 20.10 s 14.88 fps, worst 95.2 ms, p95 80.1 ms (1 left out);
 cockpit 299 frames ...; a frame: waits 15.0 ms (full 1.0, sync 12.0, end 2.0),
-core 1 busy 40.1 ms, triangles 1500 (helped 100); hash chain 62365cf6 over 731 frames;
-2 clock loops; ok
+core 1 busy 40.1 ms, triangles 1500 (helped 100); sounds 136 (untracked 0),
+S3 random numbers 0; hash chain 62365cf6 over 731 frames; 2 clock loops; ok
 ```
 
 It is one line in the file. `elf` is the start of the ELF's SHA-256: it names
 the build. The times are real time on the badge, without the time of the
 hashes. "Left out" frames are frames with a loop on the clock (a recovery's
 palette fade, see below), which are not race frames. The waits, core 1 and
-the triangles are per measured frame, from `port/dr_pipe.c`'s counters. The
-status is `ok`, `ended early at frame N` (the race ended, for example
+the triangles are per measured frame, from `port/dr_pipe.c`'s counters.
+`sounds` counts the samples the game started in the race (`untracked`: no
+room in the bench's table of 64, so they count as stopped), and `S3 random
+numbers` the numbers S3 took from its own generator. They show that these
+hooks ran. The status is `ok`, `ended early at frame N` (the race ended, for example
 with all opponents wasted), or `void: the clock stalled`.
 
 `/sd/dethrace/bench_frames.csv` has a row for each frame: `frame`, `phase`
@@ -108,14 +111,16 @@ with its real compiler and its fused multiply-adds. The PC checks
   when the car is recovered) is found by its count of reads: past 400
   reads in a frame, each read moves the clock 10 ms. A race frame reads the
   clock 140 to 160 times. The count does not depend on time, so this is
-  the same in every run. The frame then takes about a second of real time
-  (a palette change shows the picture again), and is left out of the
-  times. "Clock loops" in the summary counts these frames.
+  the same in every run. Each palette change shows the picture again, so
+  the frame takes long: 10.8 s on the PC (its 60 fps limit), not yet
+  measured on the badge. It is left out of the times. "Clock loops" in the summary counts these frames.
 - `srand(seed)` at the start, and `seed + 1`, `+ 2`, `+ 3` at the race
   selection, the grid and the race. The game's own `srand` calls (smoke,
   sparks, pedestrians) use the virtual clock.
 - The S3 sound library takes its random numbers from a generator of its
-  own (`port/dr_s3_rand.h`, a patch of `S3/s3.c`).
+  own (`port/dr_s3_rand.h`, a patch of `S3/s3.c`). In the PC runs (races
+  0, 3 and 7) S3 took no random numbers at all: no sound there has a
+  range of volume or pitch. The patch is there for the sounds that do.
 - Whether a sound still plays follows the virtual clock: its length from
   the sample's size and rate, a loop until it is stopped
   (`AudioBackend_PlaySample`, `_SoundIsPlaying`, `_StopSample`, wrapped).
