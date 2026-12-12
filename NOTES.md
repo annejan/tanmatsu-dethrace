@@ -117,6 +117,26 @@ them first.
   after every render call: up to 20 ms a frame; (2) music decoding off
   core 1's high priority.
 
+- Where it stands (2026-12-12, before a reboot; the human asked for
+  "the max", unattended). Branch speed at build 38, pushed: badge bench
+  20.0 fps outside, 17.8 in the cockpit (v0.1.0: 15.4 and 13.8), the
+  pictures the same as build 35 (chain 98f89783). App repository PR
+  Nicolai-Electronics/app-repository#291 is open: watch it, do not merge.
+  Two tracks were stopped half way by the reboot and are committed as WIP
+  on local branches (their worktrees under .claude/worktrees/wf_ef3084d1-ebb-1
+  and -2); neither is proven nor on the badge:
+  - band-help (dc1a70c): while the game core waits, both cores draw the
+    queued triangles, each core only its own screen rows, in queue order
+    (port/dr_band.h; the rasterisers skip span writes outside the band).
+    The waits are 11.9 ms of the 50 ms frame (full 5.4, end 6.5).
+  - core0-hot (fab2917): cheaper game-core work, started with
+    MungePedestrians (port/dr_peds.h).
+  Next: finish each with the PC proof (bench chains 22edbbfe and 45715068,
+  a check mode and a negative control, the trap), then bench A/B on the
+  badge. Scripts, badge results and the build 35/38 binaries and ELFs are
+  in ~/Projects/tanmatsu-dethrace-scratch (badge/series2.sh runs bench
+  races; it installs to AppFS and to the SD card's copy).
+
 ## Builds
 
 Race fps from the heartbeat (made = shown), loading = race load in s.
