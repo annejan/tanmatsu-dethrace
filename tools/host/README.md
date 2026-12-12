@@ -248,7 +248,9 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_CLEAR_CHECK` with `DR_CLEAR_WRITENEG` | `build.sh <dir> -DDR_CLEAR_CHECK -DDR_CLEAR_WRITENEG` | as above | must fail: the game writes one byte of the depth buffer after it queues a fill. The queued fill covers that byte, so the frames still compare equal; only the count `with the depth buffer changed` sees it |
 | `DR_TOKEN_CHECK` | `HOST_CFLAGS=-DDR_TOKEN_CHECK build.sh <dir>`, run `dethrace` | `token check: 65536 tokens checked twice, N calls in the game compared, D differ`. Each failure (first 10): `token check: token t size s, the real function says r` | `0 differ` |
 | `DR_TOKEN_CHECK` with `DR_TOKEN_NEG` | `HOST_CFLAGS="-DDR_TOKEN_CHECK -DDR_TOKEN_NEG" build.sh <dir>` | as above | must fail: one table entry one byte too big |
-| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative control: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill` |
+| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`, `trap: O faults on other threads, T shade or blend tables in no known table, ...`; for each place: `trap site <pc> n=N exact=E alone=A ro=R lazy=Z callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative controls: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill`; `-DDR_LAZY_NEG` (no render call in the frame waits at its end) must give `exact` and `lazy` faults in the drawing after the scenes; `-DDR_LAZY_RONEG` (a byte of a queued triangle's texture written back unchanged, after the shadows) must give an `exact` and `ro` fault in `dr_pipe_lazy` |
+| `DR_WAIT_SITES` | `build.sh <dir> -DDR_WAIT_SITES`, run `dethrace_pipe` (with the thread) | `wait site n=N us=T callers ...` for each place the game task waited for the second core (the total time; resolve with `addr2line -f`), and `lazy windows: N, E ended by the next render call, F by a wait` | a count, not a check. With the bench option `lazy=0` the shadows wait at their ends, as before |
+| `DR_LAZY_NEG` | `build.sh <dir> -DDR_LAZY_NEG`, run `dethrace_pipe` with `DR_BENCH` | the bench line | must fail: no render call in the frame waits at its end, so the 2D drawing after the scenes and the swap race the second core, and the hash chain differs |
 | Present check | `build.sh <dir>`, run `dethrace_present` (`HOST_HIRES=0` and the `HOST_KEYS` above) | `present check: N frames deferred, C compared, D differ; F faults, E inside the back buffer`, `present trap site <pc> n=N callers ...` for each write found, `present wait site n=N callers ...` for each place a window ended | `0 differ` and `0 inside the back buffer` |
 | Present check, negative controls | `PRESENT_CFLAGS="-DDR_PRESENT_NEG_FRAME -DDR_PRESENT_NEG_NOWAIT"`; `-DDR_PRESENT_NEG_PALETTE` (with `HOST_KEYS`); `-DDR_PRESENT_NEG_PIXEL=100` | as above | must fail: most frames differ and faults inside; some frames differ (the fades); exactly `1 differ` |
 | Present TextF check | any run of `dethrace_present` (at the first screen) | `present textf check: N cases, D differ`. Each failure: `present textf check: case n differs ("old", now "new")` | `0 differ`. Negative control: `PRESENT_CFLAGS=-DDR_PRESENT_NEG_TEXTF`, exactly `1 differ` |
@@ -300,21 +302,34 @@ What the modes do:
   of numbers and strings with BRender's own `BrPixelmapTextF()` and with
   the wrapper, and compares the pixels and the scratch string.
 - Trap: the worker draws only while the game task waits in a flush. While
-  jobs are queued, the colour and depth buffers are `PROT_NONE`. When the
-  game touches them, the `SIGSEGV` handler records the instruction and
-  its callers, flushes, and returns. `exact` counts accesses inside a
-  buffer. Those are real bugs: the game drew while triangles were still
-  queued, so a `DR_PIPE_SYNC` is missing. The other faults are accesses
-  to data that shares a page with a buffer. They are not bugs. Resolve
-  the addresses with `addr2line -f -e <build dir>/build/dethrace_pipe
+  jobs are queued, the colour and depth buffers are `PROT_NONE`, and what
+  the queued jobs only read is read-only: each queued triangle's texture,
+  shade table and blend table (from the game task's set-up state right
+  after the capture; a table up to the end of `gDepth_shade_table` or
+  `gFog_shade_table`, which are not registered, of a saved copy of a
+  registered table (`gSaved_shade_tables`, for the car shadows), or of
+  the registered table that holds it, `BrTableEnum()`; 64 KB if none
+  does, said in a `trap: table ... in no known table` line: check an
+  `exact` fault there by hand), and the fog pass's two shade tables. When
+  the game touches a buffer, or writes into a texture or table, the
+  `SIGSEGV` handler records the instruction and its callers, flushes, and
+  returns. `exact` counts accesses inside a buffer, texture or table.
+  Those are real bugs: the game drew while triangles were still queued,
+  so a `DR_PIPE_SYNC` (or a wait at a render call's end) is missing. `ro`
+  counts those in a texture or table, `lazy` those outside a render call.
+  The other faults are accesses to data that shares a page with one of
+  them. They are not bugs, and they do not flush: the page is opened for
+  one instruction (the trap flag) and closed again, so the whole window up
+  to the next flush is watched. Faults on another thread (the sound
+  mixer, whose data may share a page with a table) never flush: the page
+  stays open until the game task's next protection; they count in
+  `faults on other threads`.
+  Resolve the addresses with `addr2line -f -e <build dir>/build/dethrace_pipe
   <pc>`. While a depth fill is queued outside a scene (`dr_pipe.c`,
-  `depth_fill()`), only the depth buffer is protected, and an access to
-  its pages outside the buffer does not flush: the page is opened for one
-  instruction (the trap flag) and closed again. So the whole window up to
-  the next flush is watched. `alone` counts the faults while the fill was
-  the only job queued. The trap build's `dethrace_present` runs the trap
-  and the present check together: a fault outside the trap's buffers goes
-  on to the present check's handler.
+  `depth_fill()`), only the depth buffer is protected. `alone` counts the
+  faults while the fill was the only job queued. The trap build's
+  `dethrace_present` runs the trap and the present check together: a
+  fault outside the trap's regions goes on to the present check's handler.
 - `DR_CLEAR_CHECK`: no second thread. When a depth fill is queued, the
   real fill also runs at once on the same buffer and its result is kept,
   then the buffer is put back. At the next wait the queued jobs are drawn

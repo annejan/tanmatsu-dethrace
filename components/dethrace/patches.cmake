@@ -168,8 +168,13 @@ dr_patched_copy(src/DETHRACE/common/spark.c
 
 # gCosine_array one float longer: an angle of exactly pi/2 reads element 64,
 # past the end (port/dr_cosine.h). It stays 0, cos(pi/2).
+# The car shadows' scenes do not wait for the second core at their end: the
+# main scene comes right after them (port/dr_pipe_sync.h, DR_PIPE_LAZY).
 dr_patched_copy(src/DETHRACE/common/graphics.c
-    "float gCosine_array[64]" "#include \"dr_cosine.h\"\nextern float gCosine_array[64] DR_COSINE_65")
+    "float gCosine_array[64]" "#include \"dr_cosine.h\"\nextern float gCosine_array[64] DR_COSINE_65"
+    "#include \"graphics.h\"" "#include \"graphics.h\"\n#include \"dr_pipe_sync.h\""
+    "        RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world)"
+    "        DR_PIPE_LAZY(RenderShadows(gUniverse_actor, &gProgram_state.track_spec, gCamera, &gCamera_to_world))")
 
 # --- S3 (sound) -------------------------------------------------------------
 

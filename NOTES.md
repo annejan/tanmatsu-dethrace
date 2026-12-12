@@ -436,6 +436,53 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    time, 19.73 to 19.75 fps outside, 17.83 to 17.84 in the cockpit. 136
    frames differ from a1988fcd, all from the new face order (137 on the
    PC).
+36x. (not yet on the badge) Lazy ends of render calls: the car shadows'
+   scenes no longer wait for core 1 at their end (port/dr_pipe.c
+   dr_pipe_lazy(), DR_PIPE_LAZY around RenderShadows() in graphics.c;
+   bench option lazy=0 turns it off). Each car's shadow is a scene of its
+   own and the main scene follows at once: the shadows' triangles stay
+   queued, and the main scene's end waits for them all.
+   First tried: no render call in RenderAFrame() waits at its end, the
+   wait at the first access instead. The PC trap found that access right
+   after the scenes: DimRectangle() (outside view, 237 frames),
+   CopyStripImage() (cockpit, 138) and pratcam's copy after the mirror
+   (157), a few microseconds of game work after the scene's end (and in a
+   normal race DoDamageScreen() draws there first). A lazy end there only
+   moves the wait, so the main scene and the mirror keep theirs. Without
+   them (DR_LAZY_NEG) the chain is 0592d666.
+   PC bench race, 731 frames (DR_WAIT_SITES): waits at render call ends
+   1865 to 532, 0.73 a frame (the main scene's end in 375 frames, the
+   mirror's in 157; the shadows' 1333 to 0); all waits 2370 to 1036. Each
+   of the 1404 lazy windows ended at the main scene, none at a wait. Time
+   waited on the PC, 3 runs each (noisy): 158 to 175 ms, lazy=0 158 to 200.
+   tools/pipe_trap.py: the textures, shade and blend tables of queued
+   triangles and the fog pass's tables are read-only too; a fault outside
+   them steps instead of flushing, so a window is watched to its end;
+   faults on the sound thread never flush, the page stays open until the
+   game task's next protection. A table's size: gDepth_shade_table and
+   gFog_shade_table (not registered), the saved copies of the registered
+   tables (a shadow scene points a registered table at a depth table row,
+   and the default track material still reads the table's own pixels),
+   else BrTableEnum(). A first version gave every table 64 KB: that
+   covered the sound mixer's data, its thread faulted and flushed, and
+   the game hung; later the 64 KB guess covered a material, and
+   ProcessShadow()'s write to its flags looked like a real fault.
+   PC, new build folders: chain 22edbbfe at 320x200 in dethrace_pipe,
+   dethrace_present, the pipe, help, clear and wait check builds and with
+   lazy=0; 45715068 at 640x480 (pipe, present). Pipe check 100236
+   compared, 0 differ; help check 11505 batches, 0 differ, 0 outside
+   (HC_NEG: 48 differ); clear check 1030 fills, 0 differ, 0 changed; wait
+   check 27668 waits, 0 changed the state; present check with HOST_KEYS
+   7589 frames, 0 differ, 0 faults; trap over the bench race (both views,
+   320x200 and 640x480) and 3 times over HOST_KEYS (with the present
+   check, 6290 to 8199 frames, 0 differ): 0 exact sites, 0 tables in no
+   known table. Negative controls: DR_LAZY_NEG,
+   exact faults at DimRectangle, CopyStripImage and the pratcam copy;
+   DR_LAZY_RONEG, 469 exact read-only faults in dr_pipe_lazy().
+   App: release 0x1bce40 (13% free).
+   Badge: to do, bench lazy=1 against lazy=0 (A, B, A, B). The shadows'
+   waits are a part of the 2.9 ms "end"; less comes back where core 1 is
+   the limit in the main scene (its queue fills sooner).
 
 ## Lessons for the skill
 
@@ -625,3 +672,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   critical section were the game task waiting on the semaphore, not lost
   time. Source: this session's builds 36 and 37, not kept. Badge: yes.
   Belongs: symptoms.md, "Dead ends".
+- Before making a wait at a render call's end lazy (wait at the first
+  access instead), measure the window: build with every end lazy and let
+  the page trap find the first access. In dethrace the 2D drawing touches
+  the picture microseconds after the main scene and the mirror (no gain),
+  but a scene per car shadow comes right before the main scene (those
+  waits go). Protect what the queued jobs only read (textures, tables)
+  read-only, with their real sizes, and never flush from a fault on
+  another thread: a guessed size covered the sound mixer's data and hung
+  the game. Source: port/dr_pipe.c dr_pipe_lazy(), tools/pipe_trap.py
+  (build 36x). Badge: not yet. Belongs: diagnostics.md.

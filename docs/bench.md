@@ -38,6 +38,7 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `volume` | 10 | the speaker volume in percent, set before the sound starts; -1: as in a normal start |
 | `fill` | 1 | 0: the depth fills of the frame on the game core, not queued for core 1 |
 | `help` | 1 | 0: the game core does not help draw while it waits |
+| `lazy` | 1 | 0: each car shadow's scene waits for core 1 at its end, as before (`port/dr_pipe.c`, `dr_pipe_lazy()`) |
 | `defer` | 1 | 0: the RGB565 conversion of every frame on the game core, as before build 33 |
 | `dump` | none | a frame number; that frame's 8-bit picture goes to `dump_<N>.raw` (8 bytes: row bytes and height, int32; then the pixels). Up to 4 |
 | `lag` | 0 | microseconds the second core waits before each job: shows whether a picture depends on how far behind it is |

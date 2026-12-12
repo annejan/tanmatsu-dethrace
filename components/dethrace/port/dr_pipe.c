@@ -42,8 +42,9 @@
 // everything outside BrZbSceneRender*() and BrZbModelRender(): the
 // wrappers below wait for the queue to empty when the outermost of them
 // returns, before the game touches the picture or the depth buffer itself.
-// The one exception: the depth buffer fills of RenderAFrame() are queued
-// outside a render call too (see "The frame's depth clears" below).
+// The exceptions: the depth buffer fills of RenderAFrame() are queued
+// outside a render call too (see "The frame's depth clears" below), and
+// the car shadows' scenes do not wait at their end (dr_pipe_lazy()).
 //
 // DR_PIPE_CHECK (host test): no second thread. Every few triangles are
 // drawn both ways, the original way and through the copy, on copies of
@@ -266,6 +267,7 @@ static atomic_uint game_job;
 static atomic_int  sleeping;
 static int         depth;  // nesting of the wrapped render calls
 static int         ready;
+static int         lazy;   // dr_pipe_lazy(): a render call's end does not wait
 
 // The game's depth buffer (graphics.c), whose fills are queued, and its
 // back screen.
@@ -626,7 +628,7 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 unsigned long dr_pipe_helped;
 static dr_state help_state;
 static int      help_saved;
-extern int dr_pipe_no_fill, dr_pipe_no_help;  // bench switches, below
+extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy;  // bench switches, below
 
 __attribute__((unused)) static int help_one(void) {
     const unsigned t = atomic_load(&tail);
@@ -1138,14 +1140,76 @@ static int start_worker(void) {
 }
 #endif
 
+#ifdef DR_WAIT_SITES
+// Host test: every flush that waited, by its callers, with the time it
+// waited; and how each lazy window ended (dr_pipe_lazy()). At exit:
+// "wait site n= us= callers ..." (resolve with addr2line -f) and
+// "lazy windows: N, E ended by the next render call, F by a wait".
+#include <execinfo.h>
+#include <time.h>
+static struct {
+    void*         caller[5];
+    unsigned long n;
+    double        us;
+} ws_sites[128];
+static int           ws_n;
+static int           ws_open;  // jobs queued past a render call's end
+static unsigned long ws_windows, ws_by_enter, ws_by_wait;
+static double        ws_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e6 + t.tv_nsec / 1e3;
+}
+static void ws_report(void) {
+    for (int k = 0; k < ws_n; k++) {
+        fprintf(stderr, "wait site n=%lu us=%.0f callers %p %p %p %p %p\n", ws_sites[k].n, ws_sites[k].us,
+                ws_sites[k].caller[0], ws_sites[k].caller[1], ws_sites[k].caller[2], ws_sites[k].caller[3],
+                ws_sites[k].caller[4]);
+    }
+    fprintf(stderr, "lazy windows: %lu, %lu ended by the next render call, %lu by a wait\n", ws_windows, ws_by_enter,
+            ws_by_wait);
+}
+static void ws_waited(double us) {
+    void*     bt[8] = {0};
+    const int nb    = backtrace(bt, 8);
+    void*     c[5]  = {0};
+    for (int j = 0; j < 5; j++) {
+        c[j] = j + 2 < nb ? bt[j + 2] : NULL;
+    }
+    if (ws_n == 0) {
+        atexit(ws_report);
+    }
+    int k;
+    for (k = 0; k < ws_n && memcmp(ws_sites[k].caller, c, sizeof(c)) != 0; k++) {
+    }
+    if (k == ws_n && ws_n < 128) {
+        memcpy(ws_sites[ws_n++].caller, c, sizeof(c));
+    }
+    if (k < 128) {
+        ws_sites[k].n++;
+        ws_sites[k].us += us;
+    }
+}
+#endif
+
 // Waits until the second core has drawn every queued triangle.
 static void flush(void) {
 #ifndef DR_PIPE_CHECK
     const unsigned h = atomic_load_explicit(&head, memory_order_relaxed);
+#ifdef DR_WAIT_SITES
+    ws_by_wait += ws_open;
+    ws_open = 0;
+#endif
     if (atomic_load_explicit(&tail, memory_order_acquire) != h) {
         dr_pipe_flushes++;
         const int64_t start = now_us();
+#ifdef DR_WAIT_SITES
+        const double ws_start = ws_now();
         wait_for(h);
+        ws_waited(ws_now() - ws_start);
+#else
+        wait_for(h);
+#endif
         dr_pipe_wait_us += now_us() - start;
     }
 #endif
@@ -1158,6 +1222,37 @@ void dr_pipe_sync(void) {
     const unsigned long long before = dr_pipe_wait_us;
     flush();
     dr_pipe_wait_sync_us += dr_pipe_wait_us - before;
+}
+
+// port/dr_pipe_sync.h, DR_PIPE_LAZY: around RenderShadows() in
+// RenderAFrame() (graphics.c). Each car's shadow is a scene of its own
+// (ProcessShadow()), and each scene's end waited for the second core: in
+// the PC bench race 1336 waits in 731 frames, a quarter of the time the
+// game waited at render call ends. With on set, a render call's end does
+// not wait (leave()): the shadows' triangles stay queued, and the main
+// scene, which RenderAFrame() begins right after RenderShadows(), queues
+// its own behind them. Its end waits for them all.
+// Between the shadow scenes the game draws nothing into the buffers. It
+// changes the shadow model, the clip planes, materials (BrMaterialUpdate())
+// and which rows of gDepth_shade_table the shade tables use
+// (BrTableUpdate()): none of that is in a queued job, which holds the
+// set-up's values and pointers to the pixels of the buffers, textures and
+// tables, and those pixels it does not write. Checked on the PC:
+// tools/pipe_trap.py also makes the textures and tables of queued jobs
+// read-only. Its negative controls: DR_LAZY_NEG (no render call in the frame
+// waits at its end: the 2D drawing after the scenes must fault) and
+// DR_LAZY_RONEG (a byte of the last queued triangle's texture or shade
+// table written back unchanged, with the shadows queued: must fault).
+void dr_pipe_lazy(int on) {
+    lazy = on;
+#ifdef DR_LAZY_RONEG
+    if (!on && atomic_load(&tail) != atomic_load(&head)) {
+        volatile uint8_t* p = work.texture.base != NULL ? work.texture.base : work.shade_table;
+        if (p != NULL) {
+            *p = *p;
+        }
+    }
+#endif
 }
 
 // The second core calls fn after the jobs queued so far, and the game task
@@ -1242,10 +1337,11 @@ void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
 // these three calls too. A symbol has one wrap, so the wraps are here and
 // call port/dr_present.c first. Weak: the PC builds without it have none.
 static int in_frame;
-// Bench switches (port/dr_bench.c, options fill= and help=): 1 turns the
-// queued depth fill or the game core's help off, to find which part of the
-// pipeline a picture difference comes from.
-int dr_pipe_no_fill, dr_pipe_no_help;
+// Bench switches (port/dr_bench.c, options fill=, help= and lazy=): 1 turns
+// the queued depth fill, the game core's help or the shadows' lazy ends
+// (dr_pipe_lazy()) off, to find which part of the pipeline a picture
+// difference comes from.
+int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy;
 void       dr_present_frame(int start) __attribute__((weak));
 void       dr_present_write(const void* pixels) __attribute__((weak));
 // Time of the fills and their number, on whichever core did them: the
@@ -1612,6 +1708,10 @@ static void enter(void) {
         }
     }
     if (depth++ == 0) {
+#ifdef DR_WAIT_SITES
+        ws_by_enter += ws_open;
+        ws_open = 0;
+#endif
         // A render call draws into the colour buffer: the conversion of
         // the last frame on core 1 must be done (port/dr_present.h).
         if (dr_present_render) {
@@ -1623,7 +1723,18 @@ static void enter(void) {
 
 static void leave(void) {
     if (--depth == 0) {
-        flush();
+#ifdef DR_LAZY_NEG
+        lazy = in_frame;
+#endif
+        if (!lazy || dr_pipe_no_lazy) {
+            flush();
+        }
+#ifdef DR_WAIT_SITES
+        else if (!ws_open && atomic_load(&tail) != atomic_load(&head)) {
+            ws_open = 1;
+            ws_windows++;
+        }
+#endif
         dr_pipe_inside_us += now_us() - inside_since;
     }
 }
