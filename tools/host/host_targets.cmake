@@ -27,6 +27,9 @@ foreach(sym DoMainMenuScreen DoSelectRace DoGridPosition DoRace CyclePollKeys En
         AudioBackend_PlaySample AudioBackend_SoundIsPlaying AudioBackend_StopSample AudioBackend_CDAIsPlaying)
     target_link_options(dethrace PRIVATE "-Wl,--wrap=${sym}")
 endforeach()
+# The switch of the patched MungePedestrians() (bench option inactive) and
+# its check mode DR_PEDS_CHECK, through HOST_CFLAGS (port/dr_peds.c).
+target_sources(dethrace PRIVATE ${DR_PORT}/dr_peds.c)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)

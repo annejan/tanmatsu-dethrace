@@ -96,6 +96,8 @@ run the tests in parallel.
    - It adds `host_extra.c` and `port/dr_token.c` to `dethrace`, with
      `-Wl,--wrap=BrTokenSize`, as on the badge, and `-Wl,--wrap=malloc`
      and `-Wl,--wrap=calloc` for the heap shuffle.
+   - It adds `port/dr_peds.c` to `dethrace` (the switch of the patched
+     `MungePedestrians()`, bench option `inactive`, and its check mode).
    - It runs `tools/gen_pipe_list.py` on the patched set-up and drawing
      files.
    - It compiles `dr_pipe.c` with pentprim's own include folders,
@@ -250,6 +252,8 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_DEFER_CHECK` with `DR_DEFER_NEG=1` or `2` | `HOST_CFLAGS=-DDR_DEFER_NEG=1 build.sh <dir> -DDR_DEFER_CHECK` (or `=2`) | as above | must fail: `=1` (the smoke job reads `gOffset` and the cockpit flag when it runs) 152 of 369 compared differ in the bench race; `=2` (one copy of a line's points for all line jobs) 64 differ |
 | `DR_TOKEN_CHECK` | `HOST_CFLAGS=-DDR_TOKEN_CHECK build.sh <dir>`, run `dethrace` | `token check: 65536 tokens checked twice, N calls in the game compared, D differ`. Each failure (first 10): `token check: token t size s, the real function says r` | `0 differ` |
 | `DR_TOKEN_CHECK` with `DR_TOKEN_NEG` | `HOST_CFLAGS="-DDR_TOKEN_CHECK -DDR_TOKEN_NEG" build.sh <dir>` | as above | must fail: one table entry one byte too big |
+| `DR_PEDS_CHECK` | `HOST_CFLAGS=-DDR_PEDS_CHECK build.sh <dir>`, run with `DR_BENCH`; and a second build with `HOST_CFLAGS="-DDR_PEDS_CHECK -DDR_PEDS_OLD_LAYOUT"`, run with the bench option `inactive=0` (upstream's code) | `peds check: F frames, chain C; N far tests, S with the flag set` | the same chain in both builds |
+| `DR_PEDS_CHECK` with `DR_PEDS_NEG` | `HOST_CFLAGS="-DDR_PEDS_CHECK -DDR_PEDS_NEG" build.sh <dir>` | as above | must fail: another chain (the picture chain stays the same: the pictures do not show this flag in the bench race) |
 | Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`, `trap: O faults on other threads, T shade or blend tables in no known table, ...`; for each place: `trap site <pc> n=N exact=E alone=A ro=R lazy=Z callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative controls: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill`; `-DDR_LAZY_NEG` (no render call in the frame waits at its end) must give `exact` and `lazy` faults in the drawing after the scenes; `-DDR_LAZY_RONEG` (a byte of a queued triangle's texture written back unchanged, after the shadows) must give an `exact` and `ro` fault in `dr_pipe_lazy`; `HOST_CFLAGS=-DDR_DEFER_NEG=3` (the game reads the depth buffer as it keeps a smoke line) must give `exact` faults in `dr_smoke_record` |
 | `DR_WAIT_SITES` | `build.sh <dir> -DDR_WAIT_SITES`, run `dethrace_pipe` (with the thread) | `wait site n=N us=T callers ...` for each place the game task waited for the second core (the total time; resolve with `addr2line -f`), and `lazy windows: N, E ended by the next render call, F by a wait` | a count, not a check. With the bench option `lazy=0` the shadows wait at their ends, as before |
 | `DR_LAZY_NEG` | `build.sh <dir> -DDR_LAZY_NEG`, run `dethrace_pipe` with `DR_BENCH` | the bench line | must fail: no render call in the frame waits at its end, so the 2D drawing after the scenes and the swap race the second core, and the hash chain differs |
@@ -283,6 +287,10 @@ What the modes do:
 - `DR_WAIT_CHECK` (the threaded build): the game task's set-up state must
   be the same after each wait as before it. The wait saves it only before
   the first triangle it draws, and puts it back only then.
+- `DR_PEDS_CHECK` (`port/dr_peds.c`): after each `MungePedestrians()`,
+  every field of every pedestrian, by name, goes into a hash, and the
+  hashes into a chain. It does not depend on the struct's layout, so the
+  build with upstream's layout gives upstream's chain to compare with.
 - `DR_ZPT_CHECK`, `DR_POW2_CHECK`, `DR_P2_ADDR_CHECK`: the native
   rasteriser code and upstream's emulated code run on the same input,
   and the results are compared (`port/dr_zpt.h`,
