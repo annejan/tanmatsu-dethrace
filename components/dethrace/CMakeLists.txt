@@ -117,7 +117,7 @@ endforeach()
 list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/fti8pizp.c)
 list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    foreach(h dr_zpt_native.h dr_zpti_native.h dr_zpt.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
+    foreach(h dr_zpt_native.h dr_zpti_native.h dr_zpt.h dr_zpt_fast.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
             dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h
             dr_arbitrary_native.h dr_pow2_native.h dr_p2_addr.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)

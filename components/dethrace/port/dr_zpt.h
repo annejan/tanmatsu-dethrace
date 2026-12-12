@@ -18,9 +18,18 @@ static inline void ScanlineRender_ZPTI_I8_D16_emulated(int dirn, tSize_specific_
 // trapezium code asks for (TrapeziumRender_ZPT_I8_D16 and _ZPTI_): the
 // per-pixel tests on them fold away. Fog is never asked for (it aborts); the
 // lit mapper is never asked to blend.
+// The unlit mapper is the hand-written one of dr_zpt_fast.h. With
+// DR_ZPT_OLD defined it is the generated one again (to measure against).
+#include "dr_zpt_fast.h"
+#if defined(DR_ZPT_OLD)
+#define DR_ZPT_LINE_zpt(fn, d, sp, u, v, b)  fn##_native(d, sp, u, v, eFog_no, b)
+#else
+#define DR_ZPT_LINE_zpt(fn, d, sp, u, v, b)  dr_zpt_fast(d, sp, u, v, b)
+#endif
+#define DR_ZPT_LINE_zpti(fn, d, sp, u, v, b) fn##_native(d, sp, u, v, eFog_no, b)
 #define DR_ZPT_COPY(fn, tag, d, u, v, b)                                                          \
     static __attribute__((noinline)) void dr_##tag##_##d##_##u##v##_##b(tSize_specific_params* sp) { \
-        fn##_native(d, sp, eScan_direction_##u, eScan_direction_##v, eFog_no, b);                  \
+        DR_ZPT_LINE_##tag(fn, d, sp, eScan_direction_##u, eScan_direction_##v, b);                 \
     }
 #define DR_ZPT_COPIES(fn, tag, D, B)    \
     DR_ZPT_COPY(fn, tag, D, i, d, B) \
@@ -95,6 +104,8 @@ static unsigned dr_zpt_lines, dr_zpt_bad;
 
 static void dr_zpt_report(void) {
     fprintf(stderr, "zpt check: %u scan lines, %u differ\n", dr_zpt_lines, dr_zpt_bad);
+    fprintf(stderr, "zpt paths: z step D %lu, D+1 %lu, neither %lu; body exact %lu, 64 %lu, 256 %lu\n",
+            dr_zpt_paths[0], dr_zpt_paths[1], dr_zpt_paths[2], dr_zpt_sizes[0], dr_zpt_sizes[1], dr_zpt_sizes[2]);
 }
 
 static void dr_zpt_check(const char* name, dr_zpt_fn native, dr_zpt_fn emulated, int dirn,
