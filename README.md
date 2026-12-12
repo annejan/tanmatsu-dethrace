@@ -114,6 +114,10 @@ crash. It also writes the game's own messages to `stdout.txt` and, when you
 leave the game, a profile of the last minute to `profile.bin`.
 `make build RELEASE=1` makes the release build (`build/tanmatsu-release`),
 without these.
+`make build CACHE=512` (with or without `RELEASE=1`) makes a build with a
+512 KB L2 cache instead of 256 KB (`build/tanmatsu-cache512`,
+`build/tanmatsu-release-cache512`). It is not yet tested on the badge: see
+NOTES.md, build 40x.
 
 A file `/sd/dethrace/bench` starts a bench race at the next start: the game
 loads a race by itself, drives it the same way every time, writes the frame

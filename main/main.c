@@ -33,6 +33,7 @@
 #include "tpk_sdlog.h"
 #include "dr_sdcache.h"
 #include "heapmap.h"
+#include "dr_ext_data.h"
 
 static const char TAG[] = "main";
 
@@ -180,6 +181,9 @@ void app_main(void) {
     char                  elf[17];
     esp_app_get_elf_sha256(elf, sizeof(elf));
     ESP_LOGI(TAG, "Carmageddon (dethrace) for Tanmatsu %s, ELF %s", app->version, elf);
+    // The engine's data, copied to PSRAM before app_main: the debug build
+    // logs its check (port/dr_ext_data.c).
+    dr_ext_data_report();
 
     // A crash early in start-up must not take its own report with it.
     tpk_crashlog_report();

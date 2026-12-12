@@ -14,17 +14,36 @@
 # BRender's rasterisers step through work (work.c), workspace (fpsetup.c)
 # and the emulated registers (x86emu.c) on every pixel: 1.2 KB, internal.
 # The same for the second core's copies of them (c1_*, port/dr_pipe.c).
+#
+# With CONFIG_DR_DATA_IN_PSRAM (components/dethrace/Kconfig) the engine's
+# initialised data goes to PSRAM too. ESP-IDF has no such section: the
+# target dr_ext_data is not in its sections.ld, so the data is only taken
+# out of .dram0.data here. tools/dr_ext_data.py writes the linker script
+# that places it (.dr_ext.data in PSRAM, its start values in flash), and
+# port/dr_ext_data.c copies the start values at boot. That script reads
+# the (default) list below: keep one name to a line. port/dr_ext_data.c
+# itself stays internal: it runs before the copy.
 
 [scheme:dr_extram_bss]
 entries:
     bss -> extern_ram
     common -> extern_ram
 
+[scheme:dr_extram_data]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+    data -> dr_ext_data
+
 [mapping:dethrace]
 archive: libdethrace.a
 entries:
     if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
-        * (dr_extram_bss)
+        if DR_DATA_IN_PSRAM = y:
+            * (dr_extram_data)
+        else:
+            * (dr_extram_bss)
+        dr_ext_data (default)
         dr_audio (default)
         dr_cd (default)
         dr_files (default)
@@ -42,3 +61,18 @@ entries:
         c1_fpsetup (default)
         c1_pfpsetup (default)
         c1_x86emu (default)
+
+# pax-gfx puts its pixel setters in IRAM. Here pax draws only the start and
+# error screens in main.c, never in an interrupt. The 512 KB cache build
+# (sdkconfigs/cache512) needs that IRAM: there they go to flash.
+[scheme:dr_iram_to_flash]
+entries:
+    iram -> flash_text
+
+[mapping:dr_pax]
+archive: librobotman2412__pax-gfx.a
+entries:
+    if CACHE_L2_CACHE_512KB = y:
+        pax_setters (dr_iram_to_flash)
+    else:
+        * (default)
