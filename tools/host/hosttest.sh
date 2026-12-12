@@ -24,6 +24,10 @@
 #       DATA in $HOST_OUT/carma (delete it after a change of CARMA).
 #   HOST_HIRES=0                     320x200 (the badge's default) instead
 #       of 640x480.
+#   HOST_VIEWS=1                     after the three screenshots, drive on
+#       for about 40 s more through the views: cockpit (C), mirror off and
+#       on (M), map (Tab), the menu (Escape), steering left and right.
+#       Screenshots shots/ht_<tag>_cockpit.png, _nomirror, _map, _menu.
 
 set -uo pipefail
 
@@ -137,6 +141,34 @@ import -window root "${SHOT}_race1.png"
 sleep 4
 xdotool keyup KP_Up
 import -window root "${SHOT}_race2.png"
+if [ -n "${HOST_VIEWS:-}" ]; then
+    xdotool keydown KP_Up
+    k c 4                       # cockpit (with the mirror)
+    xdotool keydown KP_Left
+    sleep 2
+    xdotool keyup KP_Left
+    import -window root "${SHOT}_cockpit.png"
+    k m 3                       # mirror off
+    import -window root "${SHOT}_nomirror.png"
+    k m 3                       # mirror on
+    xdotool keydown KP_Right
+    sleep 3
+    xdotool keyup KP_Right
+    k Tab 3                     # map
+    import -window root "${SHOT}_map.png"
+    k Tab 3
+    k c 3                       # outside again
+    xdotool keydown KP_Left
+    sleep 3
+    xdotool keyup KP_Left
+    xdotool keyup KP_Up
+    k Escape 3                  # the menu
+    import -window root "${SHOT}_menu.png"
+    k Escape 4
+    xdotool keydown KP_Up
+    k c 6                       # cockpit to the end
+    xdotool keyup KP_Up
+fi
 
 # Stop: the check reports come from atexit() and destructors.
 if kill -0 "$GPID" 2> /dev/null; then
@@ -153,4 +185,4 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
+grep -E '^(pipe check|help check|clear check|token check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
