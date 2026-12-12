@@ -588,9 +588,19 @@ __attribute__((unused)) static void advance_tail(void) {
 // after one the game task draws, and touching the same pixels, waits for
 // it. (The game task says which job before it takes one, so when this core
 // has passed a job the game took, it sees game_job.)
+// Bench option lag=<us> (port/dr_bench.c): the second core waits this long
+// before each job, to see if a picture depends on how far behind it is.
+unsigned       dr_pipe_lag_us;
+static int64_t now_us(void);
+
 __attribute__((unused)) static void worker_step(unsigned k) {
     dr_job* job    = &jobs[k % DR_PIPE_JOBS];
     int     expect = JOB_QUEUED;
+    if (dr_pipe_lag_us != 0) {
+        const int64_t t0 = now_us();
+        while (now_us() - t0 < dr_pipe_lag_us) {
+        }
+    }
     if (atomic_compare_exchange_strong(&ST(job), &expect, JOB_WORKER)) {
         unsigned g;
         while ((g = atomic_load(&game_job)) != 0 && (int)(k - (g - 1)) > 0 &&

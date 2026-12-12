@@ -39,6 +39,9 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `fill` | 1 | 0: the depth fills of the frame on the game core, not queued for core 1 |
 | `help` | 1 | 0: the game core does not help draw while it waits |
 | `defer` | 1 | 0: the RGB565 conversion of every frame on the game core, as before build 33 |
+| `dump` | none | a frame number; that frame's 8-bit picture goes to `dump_<N>.raw` (8 bytes: row bytes and height, int32; then the pixels). Up to 4 |
+| `lag` | 0 | microseconds the second core waits before each job: shows whether a picture depends on how far behind it is |
+| `fputest` | 0 | seconds of an FPU self-test on core 1 before the race (port/dr_fputest.c); its line goes to `bench.txt` |
 
 Measure speed with the release build (`make build RELEASE=1`): the debug
 build runs the heartbeat and the profiler. The release build has no log,

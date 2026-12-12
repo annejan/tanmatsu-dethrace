@@ -47,6 +47,7 @@
 // defer). Weak: the PC builds without those files have none.
 extern int dr_pipe_no_fill __attribute__((weak));
 extern int dr_pipe_no_help __attribute__((weak));
+extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
 
 #include <math.h>
@@ -166,6 +167,9 @@ typedef struct {
 static struct {
     // Options.
     int  frames, warmup, sw, period, seed, race, hash, flip, music, steer, keep, csv, stuck, volume;
+    int  fputest;     // seconds of the FPU test before the race (port/dr_fputest.c)
+    int  dump[4], dumps;  // frames whose picture is saved (option dump=N, up to 4)
+    uint8_t* dumped[4];
     char view;
     // State.
     int        started, in_race, in_frames, finished, stalled, flipped;
@@ -261,6 +265,14 @@ static void parse_options(char* text) {
             B.stuck = n;
         } else if (strcmp(tok, "volume") == 0) {
             B.volume = n;
+        } else if (strcmp(tok, "fputest") == 0) {
+            B.fputest = n;
+        } else if (strcmp(tok, "dump") == 0) {
+            if (B.dumps < 4) {
+                B.dump[B.dumps++] = n;
+            }
+        } else if (strcmp(tok, "lag") == 0) {
+            if (&dr_pipe_lag_us) dr_pipe_lag_us = (unsigned)n;
         } else if (strcmp(tok, "fill") == 0) {
             if (&dr_pipe_no_fill) dr_pipe_no_fill = !n;
         } else if (strcmp(tok, "help") == 0) {
@@ -348,6 +360,17 @@ void dr_bench_init(void) {
     // sound starts; tpk_audio_start() applies it.
     if (B.volume >= 0) {
         tpk_audio_set_volume(B.volume > 100 ? 100 : B.volume);
+    }
+    if (B.fputest > 0) {
+        extern unsigned dr_fputest(int seconds, int core, char* out, size_t size);
+        char line[160];
+        // Core 1 only: this task runs on core 0 and must keep running.
+        dr_fputest(B.fputest, 1, line, sizeof(line));
+        FILE* f = fopen(DR_DATA_DIR "/bench.txt", "a");
+        if (f != NULL) {
+            fprintf(f, "%s\n", line);
+            fclose(f);
+        }
     }
     if (!B.keep) {
         // Once: the next start is a normal game.
@@ -451,6 +474,19 @@ static void bench_swap(br_pixelmap* pm) {
         B.frame_hash     = picture_hash(pm);
         B.chain          = (B.chain ^ B.frame_hash) * 16777619u;
         B.hash_us += (uint32_t)(real_us() - t0);
+    }
+    // dump=N: a copy of the picture in PSRAM, written at the end (an SD
+    // write here would change the timing of the run).
+    for (int d = 0; B.in_frames && d < B.dumps && pm->pixels != NULL; d++) {
+        if (B.frame == B.dump[d] && B.dumped[d] == NULL) {
+            const size_t size = (size_t)pm->row_bytes * pm->height;
+            B.dumped[d]       = malloc(size + 8);
+            if (B.dumped[d] != NULL) {
+                const int32_t dims[2] = {pm->row_bytes, pm->height};
+                memcpy(B.dumped[d], dims, 8);
+                memcpy(B.dumped[d] + 8, pm->pixels, size);
+            }
+        }
     }
     if (B.in_frames) {
         B.swaps++;
@@ -559,6 +595,18 @@ static void report(int done, const char* ended_early) {
              busy / m / 1000, piped / m, helped / m, (unsigned)B.sound_starts, (unsigned)B.sound_untracked,
              (unsigned)B.s3_rands, (unsigned)B.chain, hashed, (unsigned)B.spins, status);
     blog("%s", line);
+    for (int d = 0; d < B.dumps; d++) {
+        if (B.dumped[d] != NULL) {
+            char name[32];
+            snprintf(name, sizeof(name), "dump_%d.raw", B.dump[d]);
+            FILE* df = open_out(name, "wb");
+            if (df != NULL) {
+                const int32_t* dims = (const int32_t*)B.dumped[d];
+                fwrite(B.dumped[d], 1, 8 + (size_t)dims[0] * dims[1], df);
+                fclose(df);
+            }
+        }
+    }
     FILE* f = open_out("bench.txt", "a");
     if (f != NULL) {
         fprintf(f, "%s\n", line);
