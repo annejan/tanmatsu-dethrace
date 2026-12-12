@@ -39,6 +39,7 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `fill` | 1 | 0: the depth fills of the frame on the game core, not queued for core 1 |
 | `help` | 1 | 0: the game core does not help draw while it waits |
 | `lazy` | 1 | 0: each car shadow's scene waits for core 1 at its end, as before (`port/dr_pipe.c`, `dr_pipe_lazy()`) |
+| `bands` | 1 | 0: no band sessions; while the game core waits, it only helps with whole triangles (`port/dr_pipe.c`, "Bands"). 2: band sessions only when the game core waits for the whole queue (a render call's end), not when it waits for room in a full queue |
 | `defer` | 1 | 0: the RGB565 conversion of every frame on the game core, as before build 33 |
 | `dump` | none | a frame number; that frame's 8-bit picture goes to `dump_<N>.raw` (8 bytes: row bytes and height, int32; then the pixels). Up to 4 |
 | `lag` | 0 | microseconds the second core waits before each job: shows whether a picture depends on how far behind it is |
@@ -58,7 +59,8 @@ numbers here are made up):
 bench elf=1a2b3c4d race=0 seed=1 period=66 warmup=131 frames=600 switch=300 hash=1 flip=-1:
 outside 299 frames 20.10 s 14.88 fps, worst 95.2 ms, p95 80.1 ms (1 left out);
 cockpit 299 frames ...; a frame: waits 15.0 ms (full 1.0, sync 12.0, end 2.0),
-core 1 busy 40.1 ms, triangles 1500 (helped 100); sounds 136 (untracked 0),
+core 1 busy 40.1 ms, triangles 1500 (helped 100, banded 300 in 20.0 sessions);
+sounds 136 (untracked 0),
 S3 random numbers 0; hash chain 62365cf6 over 731 frames; 2 clock loops; ok
 ```
 
@@ -66,7 +68,10 @@ It is one line in the file. `elf` is the start of the ELF's SHA-256: it names
 the build. The times are real time on the badge, without the time of the
 hashes. "Left out" frames are frames with a loop on the clock (a recovery's
 palette fade, see below), which are not race frames. The waits, core 1 and
-the triangles are per measured frame, from `port/dr_pipe.c`'s counters.
+the triangles are per measured frame, from `port/dr_pipe.c`'s counters:
+`helped` triangles the game core drew whole as it waited, `banded`
+triangles the two cores drew in band sessions (each the rows of its own
+band), and the sessions.
 `sounds` counts the samples the game started in the race (`untracked`: no
 room in the bench's table of 64, so they count as stopped), and `S3 random
 numbers` the numbers S3 took from its own generator. They show that these
@@ -76,7 +81,8 @@ with all opponents wasted), or `void: the clock stalled`.
 `/sd/dethrace/bench_frames.csv` has a row for each frame: `frame`, `phase`
 (`w` countdown, `o` outside, `c` cockpit), `us` (real time), `hash_us`,
 `swaps` (pictures in the frame), `reads` (reads of the game clock), the
-waits, core 1 busy and the triangles of the frame, the picture's `hash` and
+waits, core 1 busy and the triangles of the frame (`piped`, `helped`,
+`banded`), the picture's `hash` and
 the `chain` up to that frame.
 
 ## Compare two runs

@@ -110,7 +110,7 @@ file(GLOB br_pentprim ${BR}/drivers/pentprim/*.c)
 list(FILTER br_pentprim EXCLUDE REGEX "/(prim_|prm_|mmx_)[^/]*\\.c$")
 # The patched copies (patches.cmake) take the place of the originals, with
 # the port headers they include next to them.
-foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c zb8p2ulb.c zb8awtm.c zb8.c)
+foreach(f fpsetup.c pfpsetup.c zb8p2lit.c zb8p2unl.c zb8p2ulb.c zb8awtm.c zb8.c fti8_piz.c)
     list(REMOVE_ITEM br_pentprim ${BR}/drivers/pentprim/${f})
     list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${f})
 endforeach()
@@ -119,7 +119,7 @@ list(APPEND br_pentprim ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/fti8pizp.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     foreach(h dr_zpt_native.h dr_zpti_native.h dr_zpt.h dr_zpt_fast.h dr_x87_local.h dr_setup_native.h dr_setup_helpers.h
             dr_fpsetup_native.h dr_pfpsetup_native.h dr_pfpsetup_uv_native.h dr_pfpsetup_cheat_native.h
-            dr_arbitrary_native.h dr_pow2_native.h dr_p2_addr.h)
+            dr_arbitrary_native.h dr_pow2_native.h dr_p2_addr.h dr_band.h)
         configure_file(${CMAKE_CURRENT_LIST_DIR}/port/${h} ${GEN}/lib/BRender-v1.3.2/drivers/pentprim/${h} COPYONLY)
     endforeach()
 endif()
@@ -135,7 +135,7 @@ endif()
 # the files that define the state they share.
 set(PG ${GEN}/lib/BRender-v1.3.2/drivers/pentprim)
 set(c1_draw ${PG}/fti8pizp.c ${PG}/zb8p2lit.c ${PG}/zb8p2unl.c
-    ${PG}/zb8awtm.c ${PG}/zb8.c ${BR}/drivers/pentprim/fti8_piz.c)
+    ${PG}/zb8awtm.c ${PG}/zb8.c ${PG}/fti8_piz.c)
 set(c1_srcs ${c1_draw} ${PG}/fpsetup.c ${PG}/pfpsetup.c ${BR}/drivers/pentprim/work.c
     ${GEN}/lib/BRender-v1.3.2/x86emu/x86emu.c)
 dr_glob(br_vfb      ${BR}/drivers/virtual_fb)
