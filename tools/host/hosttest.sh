@@ -34,6 +34,13 @@
 #       for about 40 s more through the views: cockpit (C), mirror off and
 #       on (M), map (Tab), the menu (Escape), steering left and right.
 #       Screenshots shots/ht_<tag>_cockpit.png, _nomirror, _map, _menu.
+#   HOST_KEYS="<key>:<wait s> ..."   after the screenshots: more keys
+#       (xdotool names, ctrl+a works), each followed by its wait. For the
+#       paths of the race other than driving: map, views, menus, replay
+#       (tools/host/README.md). drive:<s> holds the accelerator for s
+#       seconds (not while other keys go down: the game waits for no key
+#       down after a menu). shot:<name> takes a screenshot,
+#       shots/ht_<tag>_<name>.png.
 
 set -uo pipefail
 
@@ -196,6 +203,20 @@ if [ -n "${HOST_VIEWS:-}" ]; then
     k c 6                       # cockpit to the end
     xdotool keyup KP_Up
 fi
+if [ -n "${HOST_KEYS:-}" ]; then
+    for kw in $HOST_KEYS; do
+        case "${kw%%:*}" in
+            shot) import -window root "${SHOT}_${kw#shot:}.png" ;;
+            drive)
+                xdotool keydown KP_Up
+                sleep "${kw#drive:}"
+                xdotool keyup KP_Up
+                ;;
+            *) k "${kw%:*}" "${kw##*:}" ;;
+        esac
+    done
+    import -window root "${SHOT}_keys.png"
+fi
 
 # Stop: the check reports come from atexit() and destructors.
 if kill -0 "$GPID" 2> /dev/null; then
@@ -212,4 +233,4 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|state check|state lists used|wait check|clear check|token check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
+grep -E '^(pipe check|help check|state check|state lists used|wait check|clear check|token check|zpt check|pow2 check|p2 addr check|addr check|trap|present (check|textf|trap)|x87_slow_adds)' "$LOG" | tail -24

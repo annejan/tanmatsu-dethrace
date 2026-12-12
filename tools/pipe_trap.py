@@ -92,11 +92,16 @@ static void protect_now(void) {
 static void flush(void);
 static void depth_clear_job(void* dst, void* w, void* h, void* colour);
 static void depth_fill_job(void* dst, void* w, void* h, void* colour);
+static struct sigaction trap_prev;
 static void trap_handler(int sig, siginfo_t* si, void* ctx) {
     const uintptr_t a = (uintptr_t)si->si_addr;
     int inside = -1;
     for (int i = 0; i < nregions; i++) if (a >= regions[i].lo && a < regions[i].hi) inside = i;
-    if (inside < 0) { signal(SIGSEGV, SIG_DFL); return; }
+    if (inside < 0) {
+        // Not ours: the handler before this one (dethrace_present's check), else a crash.
+        if ((trap_prev.sa_flags & SA_SIGINFO) && trap_prev.sa_sigaction != NULL) { trap_prev.sa_sigaction(sig, si, ctx); return; }
+        signal(SIGSEGV, SIG_DFL); return;
+    }
     int exact = 0, step = 1;
     for (int i = 0; i < nregions; i++) {
         if (a >= regions[i].xlo && a < regions[i].xhi) exact = 1;
@@ -148,7 +153,7 @@ static void trap_install(void) {
     struct sigaction sa = {0};
     sa.sa_sigaction = trap_handler;
     sa.sa_flags = SA_SIGINFO | SA_NODEFER;
-    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGSEGV, &sa, &trap_prev);
     struct sigaction st = {0};
     st.sa_sigaction = step_handler;
     st.sa_flags = SA_SIGINFO | SA_NODEFER;
@@ -211,7 +216,7 @@ rep('''    if (queued) {
         dr_pipe_clears_queued++;''')
 
 # Install once.
-rep('''        ready = start_worker() ? 1 : -1;''', '''        ready = start_worker() ? 1 : -1;
+rep('''        ready = init_dummies() && start_worker() ? 1 : -1;''', '''        ready = init_dummies() && start_worker() ? 1 : -1;
         trap_install();''')
 open(p, 'w').write(s)
 print("trap patched")

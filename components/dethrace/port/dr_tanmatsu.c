@@ -22,6 +22,7 @@
 #include "dr_cd.h"
 #include "dr_input.h"
 #include "dr_platform.h"
+#include "dr_present.h"
 #include "dr_sdcache.h"
 #include "esp_heap_caps.h"
 
@@ -147,6 +148,15 @@ static void heartbeat_task(void* arg) {
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                  game_handle ? (unsigned)uxTaskGetStackHighWaterMark(game_handle) : 0u);
+        // The conversions of RenderAFrame()'s swaps on core 1 (port/dr_present.h):
+        // "convert" above is what is left on the game core.
+        ESP_LOGI(TAG,
+                 "present: %lu of %lu swaps on core 1; core 1 converts %.1f ms, waits %.1f ms for a picture; "
+                 "game waits %.1f ms for core 1, a frame",
+                 (unsigned long)frames.deferred, (unsigned long)frames.frames,
+                 frames.deferred ? frames.c1_convert_us / 1000.0f / frames.deferred : 0.0f,
+                 frames.deferred ? frames.c1_wait_us / 1000.0f / frames.deferred : 0.0f,
+                 frames.frames ? frames.c1_wait_game_us / 1000.0f / frames.frames : 0.0f);
         // The second core's share of the drawing (port/dr_pipe.c).
         static unsigned long      last_piped, last_direct, last_flushes, last_calls, last_helped;
         static unsigned long long last_wait, last_busy;
@@ -371,7 +381,9 @@ __attribute__((noreturn)) void __wrap_exit(int status) {
             vTaskDelay(portMAX_DELAY);
         }
     }
-    exit_task        = xTaskGetCurrentTaskHandle();
+    exit_task = xTaskGetCurrentTaskHandle();
+    // A picture converted on core 1 must not replace the error text.
+    dr_present_wait();
     const char* text = dr_platform_error_text();
     if (text == NULL && status != 0) {
         text = "The game stopped. See log.txt and stdout.txt in /dethrace on the SD card.";

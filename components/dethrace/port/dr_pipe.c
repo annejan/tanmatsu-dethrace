@@ -1226,7 +1226,12 @@ void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
 // wrapped to know that, and flushes at its end, so nothing stays queued
 // past it. DR_CLEAR_CHECK (host test): the queued fill against the fill
 // done at once, both ways on the same frame (see wait_for() there).
+// The conversion of the last frame on core 1 (port/dr_present.h) waits in
+// these three calls too. A symbol has one wrap, so the wraps are here and
+// call port/dr_present.c first. Weak: the PC builds without it have none.
 static int in_frame;
+void       dr_present_frame(int start) __attribute__((weak));
+void       dr_present_write(const void* pixels) __attribute__((weak));
 // Time of the fills and their number, on whichever core did them: the
 // heartbeat (port/dr_tanmatsu.c).
 unsigned long long dr_pipe_clear_us;
@@ -1292,12 +1297,18 @@ static int depth_fill(dr_call_fn* job, br_pixelmap* dst, br_int_32 w, br_int_32 
 
 void __wrap_BrPixelmapRectangleFill(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_int_32 w, br_int_32 h,
                                     br_uint_32 colour) {
+    if (dr_present_write) {
+        dr_present_write(dst->pixels);
+    }
     if (x != 0 || y != 0 || !depth_fill(depth_clear_job, dst, w, h, colour)) {
         __real_BrPixelmapRectangleFill(dst, x, y, w, h, colour);
     }
 }
 
 void __wrap_BrPixelmapFill(br_pixelmap* dst, br_uint_32 colour) {
+    if (dr_present_write) {
+        dr_present_write(dst->pixels);
+    }
     if (!depth_fill(depth_fill_job, dst, 0, 0, colour)) {
         __real_BrPixelmapFill(dst, colour);
     }
@@ -1305,9 +1316,15 @@ void __wrap_BrPixelmapFill(br_pixelmap* dst, br_uint_32 colour) {
 
 void __real_RenderAFrame(int pDepth_mask_on);
 void __wrap_RenderAFrame(int pDepth_mask_on) {
+    if (dr_present_frame) {
+        dr_present_frame(1);
+    }
     in_frame = 1;
     __real_RenderAFrame(pDepth_mask_on);
     in_frame = 0;
+    if (dr_present_frame) {
+        dr_present_frame(0);
+    }
     flush();
 }
 
@@ -1558,6 +1575,9 @@ void dr_pipe_hook(brp_block* block) {
 
 void dr_pipe_hook_tables(void (*hook)(brp_block*));
 
+// Weak: the PC builds without port/dr_present.c have none.
+void dr_present_render(void) __attribute__((weak));
+
 static void enter(void) {
     if (!ready) {
         ready = init_dummies() && start_worker() ? 1 : -1;
@@ -1576,6 +1596,11 @@ static void enter(void) {
         }
     }
     if (depth++ == 0) {
+        // A render call draws into the colour buffer: the conversion of
+        // the last frame on core 1 must be done (port/dr_present.h).
+        if (dr_present_render) {
+            dr_present_render();
+        }
         inside_since = now_us();
     }
 }

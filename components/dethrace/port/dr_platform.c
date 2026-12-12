@@ -11,6 +11,10 @@
 // kit's present task, which scales and turns it with the PPA. A palette
 // change (fades) shows the last picture again with the new colours, as
 // sdl2.c does.
+//
+// The swap inside RenderAFrame() returns at once: a task on core 1 does the
+// conversion while the game runs the next frame's logic. The game waits for
+// it where it could change what the conversion reads (port/dr_present.h).
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -19,11 +23,13 @@
 
 #include "dr_input.h"
 #include "dr_platform.h"
+#include "dr_present.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "tpk_crashlog.h"
 #include "tpk_display.h"
@@ -102,6 +108,7 @@ static void free_pictures(void) {
 
 static void platform_create_window(const char* title, int width, int height, tHarness_window_type type) {
     (void)title;
+    dr_present_wait();
     if (type != eWindow_type_software) {
         ESP_LOGE(TAG, "Only the software renderer: asked for window type %d", (int)type);
     }
@@ -147,8 +154,21 @@ static uint16_t* free_picture(void) {
     return NULL;
 }
 
-static void present(const br_pixelmap* src) {
-    if (pictures[0] == NULL || src == NULL || src->pixels == NULL) {
+// What a conversion reads of the back buffer: copied at the swap.
+typedef struct {
+    const uint8_t* pixels;
+    int            width, height, row_bytes;
+} frame_t;
+
+static frame_t frame_of(const br_pixelmap* src) {
+    frame_t f = {(const uint8_t*)src->pixels, src->width, src->height, src->row_bytes};
+    return f;
+}
+
+// Converts the frame into a free picture and offers it to the panel. The
+// waits and the conversion time go into *wait_us and *convert_us.
+static void present(const frame_t* src, uint64_t* wait_us, uint64_t* convert_us) {
+    if (pictures[0] == NULL || src->pixels == NULL) {
         return;
     }
     int64_t   t0  = esp_timer_get_time();
@@ -159,29 +179,65 @@ static void present(const br_pixelmap* src) {
     }
     int64_t t1 = esp_timer_get_time();
 
-    const int      w    = src->width < pic_w ? src->width : pic_w;
-    const int      h    = src->height < pic_h ? src->height : pic_h;
-    const uint8_t* base = (const uint8_t*)src->pixels;
-    for (int y = 0; y < h; y++) {
-        const uint8_t* in  = base + y * src->row_bytes;
-        uint16_t*      out = pic + y * pic_w;
-        int            x   = 0;
-        // Two pixels per 32-bit store: half the stores into PSRAM. The
-        // picture's rows start 4-byte aligned (pic_w is even).
-        uint32_t* out2 = (uint32_t*)out;
-        for (; x + 4 <= w; x += 4) {
-            const uint32_t four = *(const uint32_t*)(in + x);
-            out2[x / 2]         = lut[four & 0xff] | ((uint32_t)lut[(four >> 8) & 0xff] << 16);
-            out2[x / 2 + 1]     = lut[(four >> 16) & 0xff] | ((uint32_t)lut[four >> 24] << 16);
-        }
-        for (; x < w; x++) {
-            out[x] = lut[in[x]];
-        }
-    }
+    const int w = src->width < pic_w ? src->width : pic_w;
+    const int h = src->height < pic_h ? src->height : pic_h;
+    dr_present_convert(pic, pic_w, src->pixels, src->row_bytes, w, h, lut);
     tpk_display_present_async(pic);
     int64_t t2 = esp_timer_get_time();
-    stats.wait_us += (uint64_t)(t1 - t0);
-    stats.convert_us += (uint64_t)(t2 - t1);
+    *wait_us += (uint64_t)(t1 - t0);
+    *convert_us += (uint64_t)(t2 - t1);
+}
+
+static void present_now(const br_pixelmap* src) {
+    if (src == NULL) {
+        return;
+    }
+    const frame_t f = frame_of(src);
+    present(&f, &stats.wait_us, &stats.convert_us);
+}
+
+// The conversion on core 1, at priority 5: above the drawing worker (2),
+// below the input task (6) and the display task (8). The worker is idle
+// when the game swaps: the frame's triangles are all drawn by then.
+#define CONVERT_PRIORITY 5
+static TaskHandle_t      convert_task;
+static SemaphoreHandle_t convert_done;
+static frame_t           convert_frame;
+static bool              convert_failed;
+
+static void convert_task_main(void* arg) {
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        present(&convert_frame, &stats.c1_wait_us, &stats.c1_convert_us);
+        xSemaphoreGive(convert_done);
+    }
+}
+
+static bool convert_task_ready(void) {
+    if (convert_task != NULL) {
+        return true;
+    }
+    if (convert_failed) {
+        return false;
+    }
+    convert_done = xSemaphoreCreateBinary();
+    if (convert_done == NULL ||
+        xTaskCreatePinnedToCore(convert_task_main, "dr-present", 3072, NULL, CONVERT_PRIORITY, &convert_task, 1) !=
+            pdPASS) {
+        ESP_LOGW(TAG, "No conversion task: the game core converts");
+        convert_task   = NULL;
+        convert_failed = true;
+        return false;
+    }
+    return true;
+}
+
+// port/dr_present.h: the game waits for the conversion on core 1.
+void dr_present_platform_wait(void) {
+    const int64_t start = esp_timer_get_time();
+    xSemaphoreTake(convert_done, portMAX_DELAY);
+    stats.c1_wait_game_us += (uint64_t)(esp_timer_get_time() - start);
 }
 
 static void platform_process_window_messages(void) {
@@ -195,12 +251,22 @@ static void platform_process_window_messages(void) {
 
 static void platform_swap(br_pixelmap* back_buffer) {
     const int64_t start = esp_timer_get_time();
+    dr_present_wait();
     if (last_swap_end_us != 0) {
         stats.game_us += (uint64_t)(start - last_swap_end_us);
     }
     stats.frames++;
     platform_process_window_messages();
-    present(back_buffer);
+    if (back_buffer != NULL && pictures[0] != NULL && back_buffer->pixels != NULL && dr_present_may_defer() &&
+        convert_task_ready()) {
+        // The game goes on at once; core 1 converts.
+        convert_frame = frame_of(back_buffer);
+        dr_present_deferred(back_buffer->pixels, back_buffer->row_bytes, back_buffer->height);
+        stats.deferred++;
+        xTaskNotifyGive(convert_task);
+    } else {
+        present_now(back_buffer);
+    }
     last_src = back_buffer;
 
     // The frame limit of sdl2.c's limit_fps(): the game's physics and
@@ -219,16 +285,15 @@ static void platform_swap(br_pixelmap* back_buffer) {
 }
 
 static void platform_palette_changed(br_colour entries[256]) {
+    // The conversion on core 1 reads lut.
+    dr_present_wait();
     for (int i = 0; i < 256; i++) {
-        const unsigned r = BR_RED(entries[i]);
-        const unsigned g = BR_GRN(entries[i]);
-        const unsigned b = BR_BLU(entries[i]);
-        lut[i]           = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        lut[i] = dr_present_rgb565(entries[i]);
     }
     // Fades change the palette and draw nothing: show the last picture
     // again in the new colours.
     if (last_src != NULL) {
-        present(last_src);
+        present_now(last_src);
     }
 }
 

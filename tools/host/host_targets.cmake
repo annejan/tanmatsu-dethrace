@@ -89,3 +89,31 @@ foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAd
         BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill)
     target_link_options(dethrace_pipe PRIVATE "-Wl,--wrap=${sym}")
 endforeach()
+
+# dethrace_present: dethrace_pipe with the conversion on the second core
+# (port/dr_present.c, as on the badge) and its check (present_check.c in
+# the place of the badge's port/dr_platform.c). DR_PRESENT_CFLAGS: the
+# negative controls of present_check.c.
+add_library(dr_present_obj OBJECT ${DR_PORT}/dr_present.c ${DR_HOST}/present_check.c)
+target_link_libraries(dr_present_obj PRIVATE BRender::Full)
+separate_arguments(dr_present_cflags UNIX_COMMAND "${DR_PRESENT_CFLAGS}")
+target_compile_options(dr_present_obj PRIVATE -Wall ${dr_present_cflags})
+add_executable(dethrace_present $<TARGET_OBJECTS:dethrace> $<TARGET_OBJECTS:dr_pipe_obj> $<TARGET_OBJECTS:dr_present_obj>
+    ${c1_objs})
+target_link_libraries(dethrace_present PRIVATE ${dr_libs} Threads::Threads)
+if(dr_lopts)
+    target_link_options(dethrace_present PRIVATE ${dr_lopts})
+endif()
+if(dr_rpath)
+    set_property(TARGET dethrace_present PROPERTY BUILD_RPATH "${dr_rpath}")
+endif()
+# The pipe's wraps, then the badge's wraps for port/dr_present.c, then the
+# screen set-up for present_check.c. RenderAFrame and the two fills are
+# wrapped once, in dr_pipe.c, which calls dr_present.c.
+foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
+        BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill
+        BrPixelmapRectangleCopy BrPixelmapCopy BrPixelmapLine BrPixelmapPixelSet BrPixelmapText BrPixelmapTextF
+        BrPixelmapFree
+        PDAllocateScreenAndBack)
+    target_link_options(dethrace_present PRIVATE "-Wl,--wrap=${sym}")
+endforeach()
