@@ -562,6 +562,10 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    of the app over an AppFS upload. The old app has no bench mode, so it
    stayed in the menus (and ignores BADGELINK there): back to the launcher
    over JTAG.
+   Played by the human (debug build of 71246e7, 2026-12-12): "looked
+   felt and sounded great .. smoke, flashes . . solidity .. shadows". Log:
+   no crash record, 21.9 frames a second shown (median of the heartbeat
+   lines, the menus included).
 
 ## Lessons for the skill
 
