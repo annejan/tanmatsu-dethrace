@@ -35,6 +35,7 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `flip` | -1 | change one byte of the picture of frame N (counted from 0, with the warm-up): the negative control |
 | `csv` | 1 | 0: no `bench_frames.csv` |
 | `keep` | 0 | 1: do not rename the marker file |
+| `volume` | 10 | the speaker volume in percent, set before the sound starts; -1: as in a normal start |
 
 Measure speed with the release build (`make build RELEASE=1`): the debug
 build runs the heartbeat and the profiler. The release build has no log,

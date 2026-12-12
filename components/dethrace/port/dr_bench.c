@@ -56,6 +56,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "tpk_audio.h"
 #else
 #include <execinfo.h>
 #include <time.h>
@@ -158,7 +159,7 @@ typedef struct {
 
 static struct {
     // Options.
-    int  frames, warmup, sw, period, seed, race, hash, flip, music, steer, keep, csv, stuck;
+    int  frames, warmup, sw, period, seed, race, hash, flip, music, steer, keep, csv, stuck, volume;
     char view;
     // State.
     int        started, in_race, in_frames, finished, stalled, flipped;
@@ -252,6 +253,8 @@ static void parse_options(char* text) {
             B.csv = n;
         } else if (strcmp(tok, "stuck") == 0) {
             B.stuck = n;
+        } else if (strcmp(tok, "volume") == 0) {
+            B.volume = n;
         } else if (strcmp(tok, "view") == 0) {
             B.view = val[0];
         } else {
@@ -273,6 +276,7 @@ static void set_defaults(void) {
     B.steer  = 1;
     B.csv    = 1;
     B.stuck  = 3000;
+    B.volume = 10;
     B.view   = 'b';
 }
 
@@ -328,6 +332,11 @@ void dr_bench_init(void) {
     text[n] = 0;
     set_defaults();
     parse_options(text);
+    // Quiet by default: nobody listens to a bench run. Set before the
+    // sound starts; tpk_audio_start() applies it.
+    if (B.volume >= 0) {
+        tpk_audio_set_volume(B.volume > 100 ? 100 : B.volume);
+    }
     if (!B.keep) {
         // Once: the next start is a normal game.
         remove(DR_DATA_DIR "/bench.last");
