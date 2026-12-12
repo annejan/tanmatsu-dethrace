@@ -866,7 +866,7 @@ void dr_pipe_sync(void) {
 
 // The second core calls fn after the jobs queued so far, and the game task
 // goes on. Returns 0, and the caller calls fn itself, without the second
-// core. queue_call() and queue_depth_clear() say when it may be used.
+// core. queue_call() and depth_fill() say when it may be used.
 static int push_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
 #ifndef DR_PIPE_CHECK
     if (ready <= 0) {
