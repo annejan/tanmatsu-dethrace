@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // For the game's own drawing inside a scene (BrZbSceneRenderBegin() to
-// BrZbSceneRenderEnd()): the horizon, smoke, sparks and proximity rays write
-// the colour and depth buffers themselves. Before they do, the second core
-// finishes the triangles queued so far (port/dr_pipe.c). The fog pass
-// (DepthEffect) instead runs on the second core, in order: dr_pipe.c.
-// Found on the PC with the buffers page-protected while triangles were
-// queued, and by reading the functions those scenes call.
+// BrZbSceneRenderEnd()): smoke, sparks and proximity rays write the colour
+// and depth buffers themselves. They queue that drawing as a job for the
+// second core, after the triangles queued so far (port/dr_spark.h); where
+// they cannot, the second core first finishes the jobs queued so far
+// (DR_PIPE_SYNC). The fog pass (DepthEffect) runs on the second core too:
+// port/dr_pipe.c. Found on the PC with the buffers page-protected while
+// triangles were queued, and by reading the functions those scenes call.
 //
-// Weak: a build without the pipeline (the PC tests) has no dr_pipe_sync().
+// Weak: a build without the pipeline (the PC tests) has none of these.
 
 #pragma once
 
@@ -19,3 +20,18 @@ void dr_pipe_sync(void) __attribute__((weak));
     if (dr_pipe_sync) {     \
         dr_pipe_sync();     \
     }
+
+// Room for a job's inputs, size bytes, until dr_pipe_queue(). NULL when no
+// job can be queued (no second core, outside a render call): then
+// DR_PIPE_SYNC and draw at once.
+void* dr_pipe_data(unsigned size) __attribute__((weak));
+// Queues fn(the room) for the second core, after the jobs queued so far; the
+// first `used` bytes of the room are the job's.
+void dr_pipe_queue(void (*fn)(void* data), unsigned used) __attribute__((weak));
+
+// DR_DEFER_CHECK (host test, port/dr_pipe.c) only: before a job is queued,
+// ref(ctx, dc, dz) draws the same at once, the original way, into copies of
+// the screen's and the depth buffer's pixels, dc and dz bytes away.
+struct br_pixelmap;
+void dr_pipe_defer_ref(const char* name, void (*ref)(void* ctx, long dc, long dz), void* ctx,
+                       struct br_pixelmap* screen, struct br_pixelmap* depth) __attribute__((weak));

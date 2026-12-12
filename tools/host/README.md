@@ -246,9 +246,11 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_CLEAR_CHECK` | `build.sh <dir> -DDR_CLEAR_CHECK`, run `dethrace_pipe` | `clear check: N fills queued, F frames compared both ways (M of them mirror fills), S skipped, D differ (...), T with the depth buffer changed while the fill was queued; ...`. Each failure: `clear check: a frame of n jobs differs` | `0 differ` and `0 with the depth buffer changed` |
 | `DR_CLEAR_CHECK` with `DR_CLEAR_NEG` | `build.sh <dir> -DDR_CLEAR_CHECK -DDR_CLEAR_NEG` | as above | must fail: the queued fills leave one row out (3852 of 5062 frames differed in one race, every mirror fill among them) |
 | `DR_CLEAR_CHECK` with `DR_CLEAR_WRITENEG` | `build.sh <dir> -DDR_CLEAR_CHECK -DDR_CLEAR_WRITENEG` | as above | must fail: the game writes one byte of the depth buffer after it queues a fill. The queued fill covers that byte, so the frames still compare equal; only the count `with the depth buffer changed` sees it |
+| `DR_DEFER_CHECK` | `build.sh <dir> -DDR_DEFER_CHECK`, run `dethrace_pipe` (the bench race and the `HOST_KEYS` scenario) | `defer check: S smoke lines and L lines drawn at once into the copies, J jobs queued, C compared, D differ, U not compared (T too big)`. Each failure (first 10): `defer check: the buffers differ after a <smoke or line> job` | `0 differ` |
+| `DR_DEFER_CHECK` with `DR_DEFER_NEG=1` or `2` | `HOST_CFLAGS=-DDR_DEFER_NEG=1 build.sh <dir> -DDR_DEFER_CHECK` (or `=2`) | as above | must fail: `=1` (the smoke job reads `gOffset` and the cockpit flag when it runs) 152 of 369 compared differ in the bench race; `=2` (one copy of a line's points for all line jobs) 64 differ |
 | `DR_TOKEN_CHECK` | `HOST_CFLAGS=-DDR_TOKEN_CHECK build.sh <dir>`, run `dethrace` | `token check: 65536 tokens checked twice, N calls in the game compared, D differ`. Each failure (first 10): `token check: token t size s, the real function says r` | `0 differ` |
 | `DR_TOKEN_CHECK` with `DR_TOKEN_NEG` | `HOST_CFLAGS="-DDR_TOKEN_CHECK -DDR_TOKEN_NEG" build.sh <dir>` | as above | must fail: one table entry one byte too big |
-| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative control: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill` |
+| Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site. Negative controls: `-DDR_CLEAR_TRAPNEG` (the game reads the depth buffer right after it queues a fill) must give `exact` faults in `depth_fill`; `HOST_CFLAGS=-DDR_DEFER_NEG=3` (the game reads the depth buffer as it keeps a smoke line) must give `exact` faults in `dr_smoke_record` |
 | Present check | `build.sh <dir>`, run `dethrace_present` (`HOST_HIRES=0` and the `HOST_KEYS` above) | `present check: N frames deferred, C compared, D differ; F faults, E inside the back buffer`, `present trap site <pc> n=N callers ...` for each write found, `present wait site n=N callers ...` for each place a window ended | `0 differ` and `0 inside the back buffer` |
 | Present check, negative controls | `PRESENT_CFLAGS="-DDR_PRESENT_NEG_FRAME -DDR_PRESENT_NEG_NOWAIT"`; `-DDR_PRESENT_NEG_PALETTE` (with `HOST_KEYS`); `-DDR_PRESENT_NEG_PIXEL=100` | as above | must fail: most frames differ and faults inside; some frames differ (the fades); exactly `1 differ` |
 | Present TextF check | any run of `dethrace_present` (at the first screen) | `present textf check: N cases, D differ`. Each failure: `present textf check: case n differs ("old", now "new")` | `0 differ`. Negative control: `PRESENT_CFLAGS=-DDR_PRESENT_NEG_TEXTF`, exactly `1 differ` |
@@ -321,6 +323,17 @@ What the modes do:
   twice from the same buffers: in order with the queued fill, and without
   it from the kept result (as without the queue). The back screen and the
   depth buffer must come out the same.
+- `DR_DEFER_CHECK`: no second thread. Smoke and the 3D lines are jobs
+  with copies of their inputs (`port/dr_spark.h`). Before each job is
+  queued, the game also draws the same at once, the original way
+  (upstream's `SmokeLine()` and `DrawLine2D()`, with the globals as they
+  are then), into copies of the screen's and the depth buffer's pixels.
+  The copies start equal to the buffers with every earlier job drawn. The
+  jobs are drawn at the next wait, after the game has gone on; right after
+  the last job whose lines went into the copies, the buffers must equal
+  the copies. A job queued after a triangle or another job starts new
+  copies. `HOST_CFLAGS` with `DR_DEFER_NEG` goes to `spark.c`: the
+  negative controls are in the jobs.
 - `DR_TOKEN_CHECK`: at the first call every token 0 to 65535 is looked up
   twice, with the table empty and filled, then every call in the race,
   and each result is compared with the real `BrTokenSize()`.

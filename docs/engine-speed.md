@@ -197,9 +197,13 @@ same code. The build makes a second copy of the drawing objects:
 - A whole scene, from `BrZbSceneRenderBegin()` to
   `BrZbSceneRenderEnd()`, is one render call (build 23). Before that, the
   game core waited after each track column: about 50 times a frame.
-- The game's own drawing inside a scene waits first (`DR_PIPE_SYNC`,
+- The game's own drawing inside a scene waited first (`DR_PIPE_SYNC`,
   `port/dr_pipe_sync.h`): sparks, smoke. The fog pass instead goes into
-  the ring as a call job, in order with the triangles (build 25).
+  the ring as a call job, in order with the triangles (build 25). From
+  build 36 smoke and the 3D lines are call jobs too, with copies of their
+  inputs in a ring of bytes (`port/dr_spark.h`): the game core still
+  works out each smoke line, with its random numbers, and core 1 draws
+  it.
   `tools/pipe_trap.py` finds the places that need one: on the PC it
   protects the buffers with `mprotect()` while jobs are queued, and a
   `SIGSEGV` handler records who touched them. A wait that is not needed

@@ -29,7 +29,7 @@
 
 extern bool               dr_pipe_profile_worker;
 extern unsigned long      dr_pipe_helped;
-extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls;
+extern unsigned long      dr_pipe_piped, dr_pipe_direct, dr_pipe_flushes, dr_pipe_calls, dr_pipe_data_jobs;
 extern unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
 extern unsigned long long dr_pipe_wait_full_us, dr_pipe_wait_sync_us, dr_pipe_inside_us;
 extern unsigned long long dr_pipe_clear_us;
@@ -159,14 +159,15 @@ static void heartbeat_task(void* arg) {
                  frames.deferred ? frames.c1_wait_us / 1000.0f / frames.deferred : 0.0f,
                  frames.frames ? frames.c1_wait_game_us / 1000.0f / frames.frames : 0.0f);
         // The second core's share of the drawing (port/dr_pipe.c).
-        static unsigned long      last_piped, last_direct, last_flushes, last_calls, last_helped;
+        static unsigned long      last_piped, last_direct, last_flushes, last_calls, last_helped, last_data;
         static unsigned long long last_wait, last_busy;
         if (frames.frames) {
             ESP_LOGI(TAG,
-                     "pipe: %lu triangles queued (%lu drawn by core 0 as it waited), %lu not queued, %lu other jobs, %lu flushes; core 0 waited %.1f ms, "
+                     "pipe: %lu triangles queued (%lu drawn by core 0 as it waited), %lu not queued, %lu other jobs (%lu smoke "
+                     "and line jobs), %lu flushes; core 0 waited %.1f ms, "
                      "core 1 awake %.1f ms a frame",
                      dr_pipe_piped - last_piped, dr_pipe_helped - last_helped, dr_pipe_direct - last_direct,
-                     dr_pipe_calls - last_calls,
+                     dr_pipe_calls - last_calls, dr_pipe_data_jobs - last_data,
                      dr_pipe_flushes - last_flushes,
                      (dr_pipe_wait_us - last_wait) / 1000.0f / frames.frames,
                      (dr_pipe_busy_us - last_busy) / 1000.0f / frames.frames);
@@ -226,6 +227,7 @@ static void heartbeat_task(void* arg) {
         last_direct  = dr_pipe_direct;
         last_flushes = dr_pipe_flushes;
         last_calls   = dr_pipe_calls;
+        last_data    = dr_pipe_data_jobs;
         {
             // Where core 0 waits, and how long it spends inside render calls.
             static unsigned long long last_full, last_sync, last_inside;

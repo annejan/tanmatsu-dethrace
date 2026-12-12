@@ -436,6 +436,44 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    time, 19.73 to 19.75 fps outside, 17.83 to 17.84 in the cockpit. 136
    frames differ from a1988fcd, all from the new face order (137 on the
    PC).
+36x. (not yet on the badge) Smoke and the 3D lines as jobs for core 1
+   (port/dr_spark.h), not a wait. Measured first on the PC (bench, 731
+   frames, a counter on dr_pipe_sync() by caller): SmokeCircle() from
+   RenderSmoke 411 times (216 waited), DrawLine3D() from RenderSparks 2400
+   (140 waited), in the mirror 22 (14) and 1500 (123); DrawTheGlow,
+   ReplaySmoke and the proximity rays none. A wait there came after 590
+   to 660 jobs on average since the last wait (the scene, the fog, the
+   see-through triangles). DrawLine3D() now projects on the game core
+   and queues DrawLine2D() with copies of the two points and the three
+   pixelmaps. SmokeCircle() runs upstream's circle on the game core with
+   a line function that keeps each SmokeLine() call, with gOffset and the
+   cockpit flag applied to its pointers; the random numbers stay on the
+   game core, in order. Core 1 draws the kept lines (dr_smoke_line(),
+   SmokeLine() without those reads), up to 64 a job. The inputs go into a
+   16 KB ring of bytes (dr_pipe_data(), PSRAM), given back in order as the
+   jobs finish. PC bench: no dr_pipe_sync() call left; 2833 jobs (9686
+   smoke lines, 2366 lines).
+   PC, from new build folders: bench chains 22edbbfe (320x200: dethrace,
+   dethrace_pipe, dethrace_present) and 45715068 (640x480: dethrace_pipe,
+   dethrace_present), as before. New check DR_DEFER_CHECK (every line also
+   drawn at once the original way into copies of the buffers, compared
+   after the jobs): bench 369 compared, 0 differ; 640x480 375, 0; HOST_KEYS
+   2043, 0. Negative controls: the smoke job reading gOffset when it runs,
+   152 differ; one copy of the points for all line jobs, 64 differ. Trap
+   (bench 191 sites, HOST_KEYS 21, dethrace_pipe): 0 exact; with the game
+   reading the depth buffer as it keeps a smoke line, exact faults in
+   dr_smoke_record(). The trap in dethrace_present with HOST_KEYS reports
+   0 faults at all, on the old tree too: use dethrace_pipe there. Pipe,
+   help (bench and HOST_KEYS), wait and clear checks 0 differ. Present
+   check with HOST_KEYS 6884 frames, 0 differ, 0 inside.
+   Found by DR_HELP_CHECK (12 batches differed): DrawLine2D() clips its
+   points in place, so a line job drew differently the second time. The
+   job now gives it copies.
+   Not known yet: the gain on the badge. Core 0 no longer waits at the
+   smoke and the sparks, but the scene's end still waits for core 1, now
+   with the smoke on it. What overlaps is the game core's work from the
+   smoke to the scene end (the sparks, the rays, BrZbSceneRenderEnd).
+   Release app 0x1bd650.
 
 ## Lessons for the skill
 
@@ -625,3 +663,14 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   critical section were the game task waiting on the semaphore, not lost
   time. Source: this session's builds 36 and 37, not kept. Badge: yes.
   Belongs: symptoms.md, "Dead ends".
+- To move a game's own drawing in the middle of a scene to the second
+  core when it takes random numbers as it draws (Carmageddon's smoke):
+  keep the function on the game core and replace only its innermost draw
+  call by one that records the arguments, with the globals that call reads
+  folded in. The random numbers then keep their order, and the second core
+  replays the records. Prove it by drawing each recorded call at once the
+  original way into copies of the buffers and comparing after the jobs.
+  A job that changes its own inputs (DrawLine2D() clips its points in
+  place) draws differently when a check runs it twice: give it copies.
+  Source: port/dr_spark.h, DR_DEFER_CHECK in port/dr_pipe.c (build 36x).
+  Badge: not yet. Belongs: symptoms.md (slow), diagnostics.md.
