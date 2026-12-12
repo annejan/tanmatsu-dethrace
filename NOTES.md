@@ -700,6 +700,21 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    The pedestrian change (39b) is in all six races and was not measured
    apart: its gain on the PC proxy was 0.5 to 0.7 ms at best.
 
+39c. (measured, not kept) The L2 cache's size and line, build 39 with
+   only the sdkconfig changed (the app sets them itself at start,
+   esp_system cpu_start.c:500). Badge bench, release, two races each,
+   chain 98f89783 in all six:
+   256 KB, 128 B lines (as now): 19.98 to 20.06 fps outside, 17.81 to
+   17.83 cockpit; core 1 busy 27.0 ms.
+   128 KB: 16.24 to 16.25 and 14.55 to 14.56 (-19%); core 1 busy 35.1 ms.
+   256 KB, 64 B lines: 19.68 to 19.71 and 17.70 to 17.72; core 1 29.0 ms.
+   So the raster is bound by PSRAM traffic, and the cache size is the
+   lever. 512 KB does not fit now: it leaves 185 KB of the 768 KB L2MEM
+   for code and data, and the release build's static IRAM and DRAM is
+   247 KB (iram0.text 70 KB, dram0 data and bss 104 KB, dram1 73 KB; the
+   game's own initialised data 138 KB), and at run time the heap takes
+   about 145 KB more (48 KB internal free in a race).
+
 ## Lessons for the skill
 
 - pdMS_TO_TICKS(n) is 0 for n below one tick (10 ms at the default
