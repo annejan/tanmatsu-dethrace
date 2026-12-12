@@ -181,6 +181,7 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
 | Present check | `build.sh <dir>`, run `dethrace_present` (`HOST_HIRES=0` and the `HOST_KEYS` above) | `present check: N frames deferred, C compared, D differ; F faults, E inside the back buffer`, `present trap site <pc> n=N callers ...` for each write found, `present wait site n=N callers ...` for each place a window ended | `0 differ` and `0 inside the back buffer` |
 | Present check, negative controls | `PRESENT_CFLAGS="-DDR_PRESENT_NEG_FRAME -DDR_PRESENT_NEG_NOWAIT"`; `-DDR_PRESENT_NEG_PALETTE` (with `HOST_KEYS`); `-DDR_PRESENT_NEG_PIXEL=100` | as above | must fail: most frames differ and faults inside; some frames differ (the fades); exactly `1 differ` |
+| Present TextF check | any run of `dethrace_present` (at the first screen) | `present textf check: N cases, D differ`. Each failure: `present textf check: case n differs ("old", now "new")` | `0 differ`. Negative control: `PRESENT_CFLAGS=-DDR_PRESENT_NEG_TEXTF`, exactly `1 differ` |
 | Trap (`tools/pipe_trap.py`) | `PIPE_SCAN=pipe_trap.py build.sh <dir>`, run `dethrace_pipe` | `trap: F faults, C calls queued, ...`; for each place: `trap site <pc> n=N exact=E callers ...`; `flush site n=N callers ...` | `exact=0` at every site |
 
 What the modes do:
@@ -209,6 +210,10 @@ What the modes do:
   faults; the handler records the place (a missing wait), waits, and lets
   the write go on. Blocks of 32 KB and more are mapped on pages of their
   own (`mallopt`), so the back buffer shares no page with other data.
+  The wrapper of `BrPixelmapTextF()` formats the text itself (a variadic
+  call cannot be passed on). At the first screen, the check draws a set
+  of numbers and strings with BRender's own `BrPixelmapTextF()` and with
+  the wrapper, and compares the pixels and the scratch string.
 - Trap: the worker draws only while the game task waits in a flush. While
   jobs are queued, the colour and depth buffers are `PROT_NONE`. When the
   game touches them, the `SIGSEGV` handler records the instruction and

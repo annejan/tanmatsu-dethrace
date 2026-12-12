@@ -29,6 +29,14 @@
 //       when the palette changes after a race frame (the fade to a menu).
 //   -DDR_PRESENT_NEG_PIXEL=n: one wrong pixel in the n-th late picture.
 //       Must give exactly 1 differ.
+//
+// The BrPixelmapTextF() check: port/dr_present.c's wrapper formats the text
+// itself (a variadic call cannot be passed on). At the first screen, each
+// case draws with BRender's own BrPixelmapTextF() and with the wrapper into
+// two pixelmaps, then compares the pixels and the scratch string:
+//   present textf check: N cases, D differ
+// Pass: 0 differ. -DDR_PRESENT_NEG_TEXTF: the wrapper gets 1 more in one
+// case. Must give exactly 1 differ.
 
 #define _GNU_SOURCE // REG_RIP
 #include <execinfo.h>
@@ -184,6 +192,68 @@ static void check_palette(br_uint_32* entries) {
 
 static void trap_handler(int sig, siginfo_t* si, void* ctx);
 
+// The BrPixelmapTextF() check (see the top of this file). From this file,
+// BrPixelmapTextF() is the wrapper (--wrap) and __real_ is BRender's.
+void  __real_BrPixelmapTextF(br_pixelmap* dst, br_int_32 x, br_int_32 y, br_uint_32 colour, br_font* font, char* fmt,
+                             ...);
+char* BrScratchString(void);
+
+static br_pixelmap*  textf_pm[2];
+static unsigned long n_textf, n_textf_differ;
+
+static void textf_case(br_int_32 x, br_int_32 y, br_uint_32 colour, br_font* font, char* fmt, long arg) {
+    char      old_ss[256];
+    long      new_arg = arg;
+#ifdef DR_PRESENT_NEG_TEXTF
+    if (n_textf == 3) {
+        new_arg = arg + 1;
+    }
+#endif
+    BrPixelmapFill(textf_pm[0], 0);
+    BrPixelmapFill(textf_pm[1], 0);
+    if (strchr(fmt, 's') != NULL) {
+        __real_BrPixelmapTextF(textf_pm[0], x, y, colour, font, fmt, (char*)arg);
+        snprintf(old_ss, sizeof old_ss, "%s", BrScratchString());
+        BrPixelmapTextF(textf_pm[1], x, y, colour, font, fmt, (char*)new_arg);
+    } else {
+        __real_BrPixelmapTextF(textf_pm[0], x, y, colour, font, fmt, (int)arg);
+        snprintf(old_ss, sizeof old_ss, "%s", BrScratchString());
+        BrPixelmapTextF(textf_pm[1], x, y, colour, font, fmt, (int)new_arg);
+    }
+    n_textf++;
+    const size_t n = (size_t)textf_pm[0]->row_bytes * textf_pm[0]->height;
+    if (memcmp(textf_pm[0]->pixels, textf_pm[1]->pixels, n) != 0 || strcmp(old_ss, BrScratchString()) != 0) {
+        n_textf_differ++;
+        fprintf(stderr, "present textf check: case %lu differs (\"%s\", now \"%s\")\n", n_textf, old_ss,
+                BrScratchString());
+    }
+}
+
+static void textf_check(void) {
+    for (int i = 0; i < 2; i++) {
+        textf_pm[i] = BrPixelmapAllocate(BR_PMT_INDEX_8, 160, 24, NULL, BR_PMAF_NORMAL);
+        if (textf_pm[i] == NULL) {
+            fprintf(stderr, "present textf check: no pixelmap\n");
+            return;
+        }
+    }
+    // The game's calls: "%d" into the back buffer (racestrt.c, racesumm.c).
+    static const long numbers[] = {0, 5, -7, 42, 1999, -12345, 250000, 2147483647, -2147483647 - 1};
+    br_font* const    fonts[]   = {NULL, BrFontProp7x9, BrFontFixed3x5};
+    for (size_t f = 0; f < sizeof fonts / sizeof fonts[0]; f++) {
+        for (size_t i = 0; i < sizeof numbers / sizeof numbers[0]; i++) {
+            textf_case((br_int_32)(i * 3) - 4, (br_int_32)(i % 4) * 4 - 2, 5 + 40 * (br_uint_32)i, fonts[f], "%d",
+                       numbers[i]);
+        }
+        textf_case(3, 2, 201, fonts[f], "%s", (long)"CREDITS 1234");
+        textf_case(3, 2, 45, fonts[f], "$%d", 99);
+    }
+    for (int i = 0; i < 2; i++) {
+        BrPixelmapFree(textf_pm[i]);
+    }
+    fprintf(stderr, "present textf check: %lu cases, %lu differ\n", n_textf, n_textf_differ);
+}
+
 // allsys.c makes the screen and sets the callbacks here (graphics.c calls
 // it, so the wrap sees it). A new screen waits first, as dr_platform.c's
 // platform_create_window() does.
@@ -191,6 +261,11 @@ void __real_PDAllocateScreenAndBack(void);
 void __wrap_PDAllocateScreenAndBack(void) {
     dr_present_wait();
     __real_PDAllocateScreenAndBack();
+    static int textf_done;
+    if (!textf_done) {
+        textf_done = 1;
+        textf_check();
+    }
     if (virtualfb_callbacks.swap_buffers != check_swap) {
         // After the harness's own crash handler (Harness_Init).
         struct sigaction sa = {0};
