@@ -18,6 +18,9 @@ const uint8_t* dr_present_lo;
 const uint8_t* dr_present_hi;
 
 static int in_frame;
+// Bench switch (port/dr_bench.c, option defer=0): every swap converts on
+// the game core, as before.
+int dr_present_no_defer;
 
 void dr_present_wait(void) {
     if (dr_present_lo != NULL) {
@@ -28,7 +31,7 @@ void dr_present_wait(void) {
 }
 
 int dr_present_may_defer(void) {
-    return in_frame;
+    return in_frame && !dr_present_no_defer;
 }
 
 void dr_present_deferred(const void* pixels, int row_bytes, int height) {

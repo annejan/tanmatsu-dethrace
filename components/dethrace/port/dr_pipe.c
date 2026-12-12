@@ -616,6 +616,8 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 unsigned long dr_pipe_helped;
 static dr_state help_state;
 static int      help_saved;
+extern int dr_pipe_no_fill, dr_pipe_no_help;  // bench switches, below
+
 __attribute__((unused)) static int help_one(void) {
     const unsigned t = atomic_load(&tail);
     const unsigned w = atomic_load(&wnext);
@@ -714,7 +716,7 @@ static void wait_for(unsigned until) {
     atomic_store(&game_waits, 1);
     help_saved = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
-        if (help_one()) {
+        if (!dr_pipe_no_help && help_one()) {
             continue;
         }
         xSemaphoreTake(done, 1);  // a tick at most, should a give be missed
@@ -1230,6 +1232,10 @@ void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
 // these three calls too. A symbol has one wrap, so the wraps are here and
 // call port/dr_present.c first. Weak: the PC builds without it have none.
 static int in_frame;
+// Bench switches (port/dr_bench.c, options fill= and help=): 1 turns the
+// queued depth fill or the game core's help off, to find which part of the
+// pipeline a picture difference comes from.
+int dr_pipe_no_fill, dr_pipe_no_help;
 void       dr_present_frame(int start) __attribute__((weak));
 void       dr_present_write(const void* pixels) __attribute__((weak));
 // Time of the fills and their number, on whichever core did them: the
@@ -1267,7 +1273,7 @@ static void depth_fill_job(void* dst, void* w, void* h, void* colour) {
 // depth buffer, in the frame, outside a render call. Returns 0 otherwise:
 // the caller fills.
 static int depth_fill(dr_call_fn* job, br_pixelmap* dst, br_int_32 w, br_int_32 h, br_uint_32 colour) {
-    if (!in_frame || depth != 0 || dst != gDepth_buffer) {
+    if (!in_frame || depth != 0 || dst != gDepth_buffer || dr_pipe_no_fill) {
         return 0;
     }
     dr_pipe_clears++;

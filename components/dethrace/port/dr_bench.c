@@ -43,6 +43,12 @@
 
 #include "dr_bench.h"
 
+// Switches of port/dr_pipe.c and port/dr_present.c (options fill, help,
+// defer). Weak: the PC builds without those files have none.
+extern int dr_pipe_no_fill __attribute__((weak));
+extern int dr_pipe_no_help __attribute__((weak));
+extern int dr_present_no_defer __attribute__((weak));
+
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -255,6 +261,12 @@ static void parse_options(char* text) {
             B.stuck = n;
         } else if (strcmp(tok, "volume") == 0) {
             B.volume = n;
+        } else if (strcmp(tok, "fill") == 0) {
+            if (&dr_pipe_no_fill) dr_pipe_no_fill = !n;
+        } else if (strcmp(tok, "help") == 0) {
+            if (&dr_pipe_no_help) dr_pipe_no_help = !n;
+        } else if (strcmp(tok, "defer") == 0) {
+            if (&dr_present_no_defer) dr_present_no_defer = !n;
         } else if (strcmp(tok, "view") == 0) {
             B.view = val[0];
         } else {

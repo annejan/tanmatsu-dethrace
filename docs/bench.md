@@ -36,6 +36,9 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `csv` | 1 | 0: no `bench_frames.csv` |
 | `keep` | 0 | 1: do not rename the marker file |
 | `volume` | 10 | the speaker volume in percent, set before the sound starts; -1: as in a normal start |
+| `fill` | 1 | 0: the depth fills of the frame on the game core, not queued for core 1 |
+| `help` | 1 | 0: the game core does not help draw while it waits |
+| `defer` | 1 | 0: the RGB565 conversion of every frame on the game core, as before build 33 |
 
 Measure speed with the release build (`make build RELEASE=1`): the debug
 build runs the heartbeat and the profiler. The release build has no log,
