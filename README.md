@@ -115,6 +115,11 @@ leave the game, a profile of the last minute to `profile.bin`.
 `make build RELEASE=1` makes the release build (`build/tanmatsu-release`),
 without these.
 
+A file `/sd/dethrace/bench` starts a bench race at the next start: the game
+loads a race by itself, drives it the same way every time, writes the frame
+rate and a hash of every picture to `/sd/dethrace/bench.txt` and goes back
+to the launcher. See [docs/bench.md](docs/bench.md).
+
 ## How it works
 
 - Upstream dethrace and BRender stay unchanged, as git submodules. The

@@ -178,6 +178,13 @@ endif()
 set(dr_pcall ${GEN}/src/DETHRACE/pc-all/allsys.c ${D}/src/DETHRACE/pc-all/allnet.c)
 set(dr_main ${D}/src/DETHRACE/main.c)
 dr_glob(dr_s3 ${D}/src/S3)
+# The patched s3.c (patches.cmake), with port/dr_s3_rand.h next to it. It
+# includes S3's own headers from the folder of the original.
+list(REMOVE_ITEM dr_s3 ${D}/src/S3/s3.c)
+list(APPEND dr_s3 ${GEN}/src/S3/s3.c)
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_s3_rand.h ${GEN}/src/S3/dr_s3_rand.h COPYONLY)
+endif()
 set(dr_smackw32 ${D}/src/smackw32/smackw32.c)
 dr_glob(dr_smacker ${D}/lib/libsmacker)
 set(dr_inih ${D}/lib/inih/ini.c)
@@ -206,6 +213,7 @@ set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include
 
 set(port_srcs
     ${P}/dr_tanmatsu.c
+    ${P}/dr_bench.c
     ${P}/dr_platform.c
     ${P}/dr_present.c
     ${P}/dr_input.c
@@ -281,7 +289,7 @@ dr_target("${br_x86emu}"   "${GEN}/lib/BRender-v1.3.2/x86emu"     "BR_ENDIAN_LIT
 dr_target("${dr_smacker}"  "${D}/lib/libsmacker"                  "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_inih}"     "${D}/lib/inih"                        "BR_ENDIAN_LITTLE=1;BR_ENDIAN_BIG=0")
 dr_target("${dr_harness}"  "${dr_harness_inc};${br_common_inc}"   "${br_defs};DETHRACE_FIX_BUGS;DETHRACE_PLATFORM_SDL2")
-dr_target("${dr_s3}"       "${D}/src/S3/include;${br_common_inc};${D}/src/harness/include" "${br_defs};DETHRACE_FIX_BUGS")
+dr_target("${dr_s3}"       "${D}/src/S3/include;${D}/src/S3;${br_common_inc};${D}/src/harness/include" "${br_defs};DETHRACE_FIX_BUGS")
 dr_target("${dr_smackw32}" "${D}/src/smackw32/include;${D};${D}/src/harness/include;${br_common_inc};${D}/lib/libsmacker" "${br_defs}")
 dr_target("${dr_common};${dr_pcall}" "${D}/src/DETHRACE/pc-all;${dr_game_inc};${br_common_inc}" "${br_defs};DETHRACE_FIX_BUGS;DETHRACE_3DFX_PATCH;INSIDE_DETHRACE;DR_REPLAY_BYTES=6000000")
 # The game's main() becomes dethrace_main(): the port's game task calls it.
@@ -347,14 +355,6 @@ foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAd
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 
-# The badge has no working directory, and exit() must go back to the
-# launcher: port/dr_files.c and port/dr_tanmatsu.c. LoadKeyMapping: the
-# driving keys on the arrows (port/dr_input.c). fread: the profiler's file
-# marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
-# BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
-# BrTokenSize: its results in a table (port/dr_token.c).
-# DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
-# sqrt: correctly rounded with integer steps, not bit by bit (port/dr_sqrt.c).
 # BRender's pixelmap writers: the game waits there for the conversion of the
 # last frame on core 1 (port/dr_present.c). RenderAFrame, BrPixelmapFill and
 # BrPixelmapRectangleFill are in the pipe's list above: port/dr_pipe.c wraps
@@ -364,8 +364,20 @@ foreach(sym BrPixelmapRectangleCopy BrPixelmapCopy BrPixelmapLine BrPixelmapPixe
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 
+# The badge has no working directory, and exit() must go back to the
+# launcher: port/dr_files.c and port/dr_tanmatsu.c. LoadKeyMapping: the
+# driving keys on the arrows (port/dr_input.c). fread: the profiler's file
+# marks. sdmmc_*: the read cache under FatFS (port/dr_sdcache.c).
+# BrTokenType: a cache in front of BRender's token list (port/dr_os.c).
+# BrTokenSize: its results in a table (port/dr_token.c).
+# DoInterfaceScreen: a menu is on the screen (port/dr_pad.c).
+# sqrt: correctly rounded with integer steps, not bit by bit (port/dr_sqrt.c).
+# The race start, the frames, the palette fade and the sound state of the
+# bench mode (port/dr_bench.c): without a bench they call the original.
 foreach(sym exit fopen access stat opendir remove rename mkdir getcwd chdir LoadKeyMapping fread BrTokenType BrTokenSize
         DoInterfaceScreen sqrt
+        DoMainMenuScreen DoSelectRace DoGridPosition DoRace CyclePollKeys EnsurePaletteUp
+        AudioBackend_PlaySample AudioBackend_SoundIsPlaying AudioBackend_StopSample AudioBackend_CDAIsPlaying
         sdmmc_read_sectors sdmmc_write_sectors sdmmc_erase_sectors)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()

@@ -16,6 +16,15 @@ target_sources(dethrace PRIVATE ${DR_HOST}/host_extra.c)
 target_sources(dethrace PRIVATE ${DR_PORT}/dr_token.c)
 target_link_options(dethrace PRIVATE -Wl,--wrap=BrTokenSize)
 
+# The bench mode (port/dr_bench.c, docs/bench.md), with the badge's wraps
+# for it: off unless DR_BENCH is set. Before dethrace_pipe below copies
+# dethrace's objects and link options.
+target_sources(dethrace PRIVATE ${DR_PORT}/dr_bench.c)
+foreach(sym DoMainMenuScreen DoSelectRace DoGridPosition DoRace CyclePollKeys EnsurePaletteUp
+        AudioBackend_PlaySample AudioBackend_SoundIsPlaying AudioBackend_StopSample AudioBackend_CDAIsPlaying)
+    target_link_options(dethrace PRIVATE "-Wl,--wrap=${sym}")
+endforeach()
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 

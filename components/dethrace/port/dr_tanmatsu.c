@@ -19,6 +19,7 @@
 #include "bsp/device.h"
 #include "bsp/power.h"
 #include "dr_audio.h"
+#include "dr_bench.h"
 #include "dr_cd.h"
 #include "dr_input.h"
 #include "dr_platform.h"
@@ -269,6 +270,8 @@ void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
     }
 #endif
     heap_caps_register_failed_alloc_callback(alloc_failed);
+    // DR_DATA_DIR/bench: an unattended bench race (port/dr_bench.c).
+    dr_bench_init();
 
     if (dr_audio_init() != 0) {
         ESP_LOGW(TAG, "No sound");

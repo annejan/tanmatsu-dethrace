@@ -1,0 +1,185 @@
+# The bench race
+
+An unattended race that is the same every time. It measures the frame rate
+of a fixed workload, and it checks that a change to the engine keeps every
+picture the same, bit for bit, on the badge itself. The code is
+`components/dethrace/port/dr_bench.c`. The same code runs in the PC test
+rig (`tools/host/`).
+
+## Start it on the badge
+
+Put a file `/sd/dethrace/bench` on the SD card and start the app. The file
+holds options as `key=value`, separated by spaces, commas or new lines. An
+empty file gives the defaults. The game then:
+
+1. loads the race of the options, with no menu;
+2. drives it: the countdown, then the outside view, then the cockpit view;
+3. writes the results and goes back to the launcher.
+
+The app renames the file to `bench.last` when it starts, so the next start
+is a normal game. `keep=1` keeps the file: every start is then a bench run.
+
+| Option | Default | What |
+|---|---|---|
+| `frames` | 600 | measured frames, after the countdown |
+| `switch` | frames / 2 | measured frames in the outside view; the rest are in the cockpit |
+| `view` | `both` | `outside` or `cockpit`: only that view |
+| `warmup` | 131 | frames before the measured ones (the countdown and 15 more). Default: 7.6 s of game time over `period`, plus 15 |
+| `period` | 66 | game time of a frame, in ms (15 frames a second) |
+| `race` | 0 | the race (track) number; -1: the race the game suggests |
+| `seed` | 1 | the seed of the random numbers |
+| `music` | 0 | the music track, 0 to 7; -1: the music does not change |
+| `steer` | 1 | 0: no steering, only the throttle |
+| `stuck` | 3000 | the car's recovery when it moves less than this, in thousandths of a world unit, in 45 frames |
+| `hash` | 1 | hash every Nth picture; 0: no hashes |
+| `flip` | -1 | change one byte of the picture of frame N (counted from 0, with the warm-up): the negative control |
+| `csv` | 1 | 0: no `bench_frames.csv` |
+| `keep` | 0 | 1: do not rename the marker file |
+| `volume` | 10 | the speaker volume in percent, set before the sound starts; -1: as in a normal start |
+
+Measure speed with the release build (`make build RELEASE=1`): the debug
+build runs the heartbeat and the profiler. The release build has no log,
+so read `bench.txt`. The debug build also writes the summary line to
+`log.txt`.
+
+## The results
+
+`/sd/dethrace/bench.txt` gets one line for each run. Its shape (the
+numbers here are made up):
+
+```
+bench elf=1a2b3c4d race=0 seed=1 period=66 warmup=131 frames=600 switch=300 hash=1 flip=-1:
+outside 299 frames 20.10 s 14.88 fps, worst 95.2 ms, p95 80.1 ms (1 left out);
+cockpit 299 frames ...; a frame: waits 15.0 ms (full 1.0, sync 12.0, end 2.0),
+core 1 busy 40.1 ms, triangles 1500 (helped 100); sounds 136 (untracked 0),
+S3 random numbers 0; hash chain 62365cf6 over 731 frames; 2 clock loops; ok
+```
+
+It is one line in the file. `elf` is the start of the ELF's SHA-256: it names
+the build. The times are real time on the badge, without the time of the
+hashes. "Left out" frames are frames with a loop on the clock (a recovery's
+palette fade, see below), which are not race frames. The waits, core 1 and
+the triangles are per measured frame, from `port/dr_pipe.c`'s counters.
+`sounds` counts the samples the game started in the race (`untracked`: no
+room in the bench's table of 64, so they count as stopped), and `S3 random
+numbers` the numbers S3 took from its own generator. They show that these
+hooks ran. The status is `ok`, `ended early at frame N` (the race ended, for example
+with all opponents wasted), or `void: the clock stalled`.
+
+`/sd/dethrace/bench_frames.csv` has a row for each frame: `frame`, `phase`
+(`w` countdown, `o` outside, `c` cockpit), `us` (real time), `hash_us`,
+`swaps` (pictures in the frame), `reads` (reads of the game clock), the
+waits, core 1 busy and the triangles of the frame, the picture's `hash` and
+the `chain` up to that frame.
+
+## Compare two runs
+
+```
+python3 tools/bench_compare.py A/bench_frames.csv B/bench_frames.csv
+python3 tools/bench_compare.py A/bench.txt B/bench.txt
+```
+
+With the CSV files it says whether the pictures are the same, and if not,
+the first frame that differs. The frames of two runs are the same scene,
+so it compares the times frame by frame: for each phase the median of
+B's time / A's time, and the middle half of those ratios. The exit code is
+0 when the hash chains are the same.
+
+For a speed change, run A, B, A, B (release builds, the same marker file).
+The A-against-A comparison shows the noise. Take a gain when the median
+ratio of B against A is outside the A-against-A spread.
+
+For a change that must keep the results the same (set-up, drawing order,
+second core, rasteriser), the hash chain must be the same as the old
+build's, with the same options. That checks the whole game on the badge,
+with its real compiler and its fused multiply-adds. The PC checks
+(`DR_PIPE_CHECK`, `DR_HELP_CHECK`, ...) check single functions.
+
+## Why it is the same every time
+
+- The race starts through the game's own functions, with no menu: the end
+  of `DoOnePlayerStart` instead of the main menu, `DoSelectRace` without
+  its screen and parts shop, `DoGridPosition` as in austerity mode (no grid
+  screen). The player drives the first car (Frankie).
+- The game reads its clock through the harness (`gHarness_platform.GetTicks`).
+  From the race start it gets a virtual clock: each read moves it 1 ms
+  while the race loads, and in the race it moves `period` ms a frame (in
+  `CyclePollKeys`, at the start of the race loop). The race timer is
+  frozen (`harness_game_config.freeze_timer`).
+- Some code waits for the clock in a loop. `FadePaletteUp` on race frame 0
+  (`EnsurePaletteUp`, wrapped) gets 2 ms a read, and the clock is set back
+  after it. Any other loop in a frame (`FadePaletteDown` in `FlipUpCar`,
+  when the car is recovered) is found by its count of reads: past 400
+  reads in a frame, each read moves the clock 10 ms. A race frame reads the
+  clock 140 to 160 times. The count does not depend on time, so this is
+  the same in every run. Each palette change shows the picture again, so
+  the frame takes long: 10.8 s on the PC (its 60 fps limit), not yet
+  measured on the badge. It is left out of the times. "Clock loops" in the summary counts these frames.
+- `srand(seed)` at the start, and `seed + 1`, `+ 2`, `+ 3` at the race
+  selection, the grid and the race. The game's own `srand` calls (smoke,
+  sparks, pedestrians) use the virtual clock.
+- The S3 sound library takes its random numbers from a generator of its
+  own (`port/dr_s3_rand.h`, a patch of `S3/s3.c`). In the PC runs (races
+  0, 3 and 7) S3 took no random numbers at all: no sound there has a
+  range of volume or pitch. The patch is there for the sounds that do.
+- Whether a sound still plays follows the virtual clock: its length from
+  the sample's size and rate, a loop until it is stopped
+  (`AudioBackend_PlaySample`, `_SoundIsPlaying`, `_StopSample`, wrapped).
+  The sound hardware still plays the sounds; the game only asks.
+- One music track for the whole race, started with the race;
+  `AudioBackend_CDAIsPlaying` says it plays, so no new track starts at a
+  moment of real time (and the music decoder's load does not change).
+- The keys come from a bit mask that the bench adds to the keyboard state
+  (`gHarness_platform.GetKeyboardState`): the throttle from frame 0,
+  steering towards the opponents' path network (`FindNearestPathSection`
+  of a point 2 units ahead), and `SetRecovery()` when the car is stuck.
+  The car cannot be wasted (`invulnerable`).
+- The picture is hashed in the virtual frame buffer's swap callback
+  (`virtualfb_callbacks.swap_buffers` of `pc-all/allsys.c`), after the
+  picture is shown: FNV-1a over 32-bit words, four lanes, each picture's
+  hash chained to the ones before.
+
+The hooks are the harness's own pointers, set at the race start and given
+back at the end: the same code runs on the badge and on the PC. With no
+marker file (and no `DR_BENCH` on the PC) nothing changes. Each of the ten
+wrappers (`DoMainMenuScreen`, `DoSelectRace`, `DoGridPosition`, `DoRace`,
+`CyclePollKeys`, `EnsurePaletteUp`, `AudioBackend_PlaySample`,
+`AudioBackend_SoundIsPlaying`, `AudioBackend_StopSample`,
+`AudioBackend_CDAIsPlaying`) is then `lui; lw; bnez; j <original>`: one
+load of `dr_bench_mode` (internal RAM), one branch, a tail call. The patched
+`S3IRandomBetween` loads the same flag and calls `rand()`, as upstream.
+
+## On the PC
+
+```
+DR_BENCH="frames=600" HOST_HIRES=0 HOST_OUT=<dir> tools/host/hosttest.sh <build dir>/build/dethrace <tag> <display>
+```
+
+`tools/host/hosttest.sh` then presses no keys and waits until the game
+quits. The results are `bench_<tag>.txt` and `bench_<tag>.csv` in
+`HOST_OUT`. Both PC binaries have the bench (`dethrace` and
+`dethrace_pipe`). What differs from the badge:
+
+- The platform is upstream's SDL2 one. Its frame limit (60 fps) uses the
+  real clock and does not change the game.
+- `dethrace_pipe`'s wait and busy times are 0: the PC copy of
+  `port/dr_pipe.c` has no clock. The triangle counts are there.
+- The game code is built for x86-64 without fused multiply-add. On the
+  badge GCC fuses multiply-adds in the game code. So a PC chain and a badge
+  chain differ: compare PC with PC and badge with badge.
+- No marker file: the options come from `DR_BENCH`, the results go to
+  `DR_BENCH_OUT` (hosttest.sh sets it to the run folder) or the current
+  folder. The ELF name is `host`.
+- When the clock stalls, the PC build prints the stack.
+
+Measured on the PC (2026-12-12, 600 measured frames, race 0, seed 1):
+
+| Check | Result |
+|---|---|
+| Two runs of `dethrace`, 320x200 | same hash in all 731 frames (chain `62365cf6`) |
+| `dethrace` against `dethrace_pipe` (thread and help), 320x200 | the same, all 731 frames |
+| The same at 640x480 | the same, all 731 frames (chain `07a7ae5e`) |
+| `flip=300` (negative control) | frame 300's hash differs, no other frame's; the chain differs from frame 300 on |
+| `dethrace_pipe` with `HC_NEG=1` (the help's overlap test broken) | 54 frames differ, the first is frame 0 |
+| `seed=2` | differs from frame 0 (other opponents) |
+| Normal game (no `DR_BENCH`), `hosttest.sh` with key presses | race reached, timer runs, `x87_slow_adds 0` |

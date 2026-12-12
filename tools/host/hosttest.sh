@@ -41,6 +41,11 @@
 #       seconds (not while other keys go down: the game waits for no key
 #       down after a menu). shot:<name> takes a screenshot,
 #       shots/ht_<tag>_<name>.png.
+#   DR_BENCH="frames=300 ..."        a bench race (port/dr_bench.c,
+#       docs/bench.md) instead of the key presses: the game starts the race
+#       itself and quits at the end. Writes bench_<tag>.txt and
+#       bench_<tag>.csv under $HOST_OUT. HOST_BENCH_TIMEOUT (s, default 900)
+#       stops a run that does not end.
 
 set -uo pipefail
 
@@ -127,8 +132,38 @@ trap cleanup EXIT
 
 # The game.
 (cd "$RUN" && exec env SDL_VIDEODRIVER=x11 ALSA_CONFIG_PATH="$RUN/asound_null.conf" \
-    XDG_RUNTIME_DIR="$RUN/runtime" XDG_DATA_HOME="$RUN/xdg" "$BIN") > "$LOG" 2>&1 &
+    XDG_RUNTIME_DIR="$RUN/runtime" XDG_DATA_HOME="$RUN/xdg" DR_BENCH_OUT="$RUN" "$BIN") > "$LOG" 2>&1 &
 GPID=$!
+
+# A bench race: no keys, wait until the game quits by itself.
+if [ -n "${DR_BENCH:-}" ]; then
+    # No results of an earlier run with this tag: a run that fails must
+    # not leave old files to compare.
+    rm -f "$OUT/bench_$TAG.txt" "$OUT/bench_$TAG.csv"
+    STATUS=0
+    for _ in $(seq $((${HOST_BENCH_TIMEOUT:-900} * 10))); do
+        kill -0 "$GPID" 2> /dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$GPID" 2> /dev/null; then
+        echo "hosttest.sh: the bench did not end in ${HOST_BENCH_TIMEOUT:-900} s" >&2
+        STATUS=1
+        kill "$GPID"
+        sleep 2
+    fi
+    wait "$GPID" 2> /dev/null
+    GPID=
+    [ -f "$RUN/bench.txt" ] && cp "$RUN/bench.txt" "$OUT/bench_$TAG.txt"
+    [ -f "$RUN/bench_frames.csv" ] && cp "$RUN/bench_frames.csv" "$OUT/bench_$TAG.csv"
+    echo "log: $LOG"
+    echo "bench: $OUT/bench_$TAG.txt $OUT/bench_$TAG.csv"
+    grep -E '^(bench:|pipe check|help check|state check|wait check|clear check|zpt check|present (check|textf|trap)|x87_slow_adds)' "$LOG" | tail -12
+    if [ ! -f "$OUT/bench_$TAG.txt" ]; then
+        echo "hosttest.sh: the bench wrote no summary" >&2
+        STATUS=1
+    fi
+    exit $STATUS
+fi
 
 # A key press, then a wait (s).
 k() {
