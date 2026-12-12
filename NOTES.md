@@ -566,7 +566,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    felt and sounded great .. smoke, flashes . . solidity .. shadows". Log:
    no crash record, 21.9 frames a second shown (median of the heartbeat
    lines, the menus included).
-39a. (not yet on the badge) Band sessions: while the game core waits,
+39a. Band sessions: while the game core waits,
    both cores draw the queued triangles, each the rows of its own band
    (port/dr_pipe.c "Bands", port/dr_band.h). help_one() drew only 72 of
    871 triangles a frame on the badge: in a mesh most boxes overlap an
@@ -615,7 +615,7 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    texture sizes (the same draw loops with other arguments).
    App: release 0x1be0a0 (13% free), debug 0x1e7df0 (5% free).
    Badge: to do, bench bands=1 against bands=0 (A, B, A, B), then bands=2.
-39b. (not yet on the badge) MungePedestrians() with fewer cache lines
+39b. MungePedestrians() with fewer cache lines
    (port/dr_peds.h, port/dr_peds.c; branch core0-hot). First where the
    game core's time goes in the race.
    Badge profile of build 35 (core 0, debug, the waits taken out):
@@ -679,6 +679,26 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    possible but 80% of its calls are inside the scenes; the physics' soft
    double (CalcForce, MultiRayCheckSingleFace) is upstream's own double
    math, below 1% each.
+
+39. Merge of 39a and 39b (d48eac9). PC, merged tree: chains 22edbbfe
+   (dethrace_pipe, dethrace_present, band check build) and 45715068
+   (640x480); band check 11505 batches, 0 differ, 0 halves changed a row;
+   present check 731, 0 differ. Badge, release 0x1be050, bench frames=600,
+   two races each of bands=1, 0 and 2, chain 98f89783 in all 6:
+   bands=1: 20.03 to 20.12 fps outside, 17.86 to 17.90 cockpit; waits 11.8
+   ms (full 6.5, end 5.3); core 1 busy 26.9 to 27.1 ms; 158 to 160
+   triangles a frame in 3.3 band sessions, 0 or 1 helped.
+   bands=0: 19.97 to 20.07, 17.77 to 17.85; waits 12.0 to 12.1 (full 5.4,
+   end 6.7); core 1 busy 28.0; 71 to 73 helped.
+   bands=2: 20.09 to 20.13, 17.74; waits 11.8 to 11.9; 46 banded, 48
+   helped.
+   So the bands gain at most 0.5%, within the noise: core 1 does 1 ms
+   less, but the game core waits as long. Both cores read the same
+   textures and write the same colour and depth buffers in PSRAM; when
+   both draw, each draws slower. The raster is bound by PSRAM traffic, as
+   in OpenLara (the skill's rule 5). bands=1 stays the default (no loss).
+   The pedestrian change (39b) is in all six races and was not measured
+   apart: its gain on the PC proxy was 0.5 to 0.7 ms at best.
 
 ## Lessons for the skill
 
