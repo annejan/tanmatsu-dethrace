@@ -140,6 +140,22 @@ folders and takes only regular files.
 Look at the screenshots. A test that went wrong shows a menu or a car
 that stands still.
 
+### A bench race
+
+```
+DR_BENCH="frames=600" HOST_HIRES=0 HOST_OUT=<output dir> tools/host/hosttest.sh <binary> <tag> [display]
+```
+
+With `DR_BENCH` set, the game starts a bench race itself
+(`port/dr_bench.c`, [docs/bench.md](../../docs/bench.md)): no key presses,
+no screenshots. The script waits until the game quits
+(`HOST_BENCH_TIMEOUT`, default 900 s) and copies the results to
+`$HOST_OUT/bench_<tag>.txt` (the summary line) and
+`$HOST_OUT/bench_<tag>.csv` (a row per frame, with the picture's hash).
+A run of 600 measured frames takes about 40 s at 320x200. Two runs of one
+binary must give the same hash in every frame; so must `dethrace` and
+`dethrace_pipe`. Compare with `tools/bench_compare.py`.
+
 ## Check modes
 
 Each check mode prints its report to stderr. Most print it at exit, and
@@ -198,6 +214,15 @@ from the same source. These are the differences, and why they are there:
   ring, the claim flags and `help_one()` are the same code.
 - `x87_slow_adds` is defined in `tools/host/host_extra.c`, which also
   prints it at exit. On the badge, `port/dr_os.c` defines it.
+- The bench mode's wraps (`DoMainMenuScreen`, `DoSelectRace`,
+  `DoGridPosition`, `DoRace`, `CyclePollKeys`, `EnsurePaletteUp`,
+  `AudioBackend_PlaySample`, `AudioBackend_SoundIsPlaying`,
+  `AudioBackend_StopSample`, `AudioBackend_CDAIsPlaying`) are in the rig,
+  with `port/dr_bench.c`: `host_targets.cmake` adds them to `dethrace`, and
+  `dethrace_pipe` takes them over. Without `DR_BENCH` they call the
+  originals. The bench hooks the clock, the keys and the picture through
+  the harness's pointers, so it runs on upstream's SDL2 platform as on the
+  badge's (docs/bench.md, "On the PC").
 - The badge's other `-Wl,--wrap` functions are not in the rig. They are
   for the badge's own hardware and files, or are caches with the same
   results:
