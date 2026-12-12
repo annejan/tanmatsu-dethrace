@@ -738,8 +738,8 @@ static int start_worker(void) {
     if (jobs == NULL || done == NULL) {
         return 0;
     }
-    // Below everything else on the second core (display 8, input 6, the CD
-    // loader when it falls behind 3): they come first. Audio is on core 0.
+    // Below everything else on the second core (display 8, input 6): they
+    // come first. Audio and the music's loader are on core 0.
     if (xTaskCreatePinnedToCore(worker, "dr-pipe", 8192, NULL, 2, &worker_task, 1) != pdPASS) {
         return 0;
     }

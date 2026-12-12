@@ -10,9 +10,12 @@
 //  - the tracks are 44100 Hz stereo, the codec's own rate.
 //
 // The whole file goes into PSRAM. The loader task also decodes: ahead of
-// the audio task, into a ring of 0.74 s, on whichever core is free, at a
-// priority below the drawing (port/dr_pipe.c), raised above it only when the
-// ring runs low. The audio task only copies from the ring. (Decoding in the
+// the audio task, into a ring of 0.74 s, on the game core, at the lowest
+// priority while it is ahead (it runs while the game waits for the drawing,
+// port/dr_pipe.c), raised above the game only when the ring runs low.
+// Not on core 1: there it ran in parallel with the game's loading, so its
+// allocations fell between the game's at a different place in every run,
+// and a race's pictures then depended on the run (the bench race, build 33). The audio task only copies from the ring. (Decoding in the
 // audio task took 12% of the drawing core, at a priority above the drawing,
 // while the game core waited for that drawing.) The decoder is upstream's
 // own copy of stb_vorbis (lib/stb), built in stb_vorbis_impl.c.
@@ -53,12 +56,12 @@ static const char TAG[] = "dr-cd";
 #define BUF_FRAMES 256
 // Decoded frames ahead of the audio task, a power of two.
 #define RING_FRAMES (32 * 1024)
-// The loader task's priority: below the drawing worker (2) while ahead.
-// The audio task raises it above the drawing when the ring is less than a
-// quarter full (a task that gets no time cannot raise its own); the loader
-// lowers it again past half full.
+// The loader task's priority on the game core: below the game task (5)
+// while ahead. The audio task (10) raises it above the game when the ring
+// is less than a quarter full (a task that gets no time cannot raise its
+// own); the loader lowers it again past half full.
 #define PRIO_AHEAD 1
-#define PRIO_LOW   3
+#define PRIO_LOW   6
 
 static SemaphoreHandle_t lock;     // guards the ring's reset and the state below
 static stb_vorbis*       decoder;  // the loader task's own
@@ -169,16 +172,10 @@ static void load(int track) {
         atomic_store(&ended, true);
         return;
     }
-    if (ring == NULL) {
-        ring = heap_caps_malloc(RING_FRAMES * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    if (arena == NULL) {
-        arena = heap_caps_malloc(ARENA_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (arena == NULL || ring == NULL) {
-            heap_caps_free(data);
-            atomic_store(&ended, true);
-            return;
-        }
+    if (arena == NULL || ring == NULL) {  // allocated in init()
+        heap_caps_free(data);
+        atomic_store(&ended, true);
+        return;
     }
     // The decoder's tables (double precision sin and cos): here, once per
     // track, on the loader task.
@@ -286,8 +283,13 @@ static bool init(void) {
     if (lock == NULL || requests == NULL) {
         return false;
     }
-    // The decoder set-up uses about 10 KB of stack. Either core.
-    return xTaskCreatePinnedToCore(loader_task, "dr-cd", 16384, NULL, PRIO_LOW, &loader, tskNO_AFFINITY) == pdPASS;
+    // The ring and the decoder's memory: once, here, at a fixed point of
+    // the game's own order (the first track), not at the loader's pace.
+    ring  = heap_caps_malloc(RING_FRAMES * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    arena = heap_caps_malloc(ARENA_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // The decoder set-up uses about 10 KB of stack. The game core (see the
+    // top of the file).
+    return xTaskCreatePinnedToCore(loader_task, "dr-cd", 16384, NULL, PRIO_LOW, &loader, 0) == pdPASS;
 }
 
 bool dr_cd_play(int track) {
