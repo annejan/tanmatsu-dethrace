@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+menu "dethrace"
+
+    config DR_DATA_IN_PSRAM
+        bool "The engine's initialised data in PSRAM"
+        default y
+        depends on SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+        select SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY
+        help
+            The .data of dethrace and BRender (about 134 KB) goes to PSRAM,
+            next to the engine's .bss, instead of internal RAM. Its start
+            values are in flash; port/dr_ext_data.c copies them at boot,
+            before app_main. The port's own files named (default) in
+            linker.lf and the rasterisers' work areas stay internal.
+            The data lies in a room in .ext_ram_noinit: the PSRAM heap
+            leaves that alone and nothing clears it. Hence the select.
+            The engine's small data (.sdata, .sbss, about 1.2 KB) stays
+            internal: the code may reach it through the gp register.
+
+endmenu

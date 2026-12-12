@@ -715,6 +715,62 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    game's own initialised data 138 KB), and at run time the heap takes
    about 145 KB more (48 KB internal free in a race).
 
+40x. (not yet on the badge) A 512 KB L2 cache build, and the engine's
+   initialised data in PSRAM (branch cache512).
+   make build CACHE=512 (with or without RELEASE=1): sdkconfigs/cache512,
+   its own build folder and sdkconfig (-cache512). The default stays 256 KB.
+   The data: CONFIG_DR_DATA_IN_PSRAM (components/dethrace/Kconfig, default
+   y, so in every build). 132720 bytes of .data of the dethrace and BRender
+   objects go to PSRAM. ESP-IDF puts only .bss there, so: linker.lf takes
+   the .data out of .dram0.data (scheme dr_extram_data, a target ESP-IDF's
+   sections.ld does not have). tools/dr_ext_data.py gen writes
+   dr_ext_image.S (a hole of zeros in .flash.rodata, a room of the same
+   size in .ext_ram_noinit) and dr_ext_data.ld (.dr_ext.data, linked at the
+   room, after sections.ld). postlink copies the linked bytes into the hole,
+   adds a trailer (count, CRC-32) and makes .dr_ext.data NOBITS, so that
+   elf2image leaves it out. verify checks the app image (the one DROM
+   segment holds the bytes, the CRC) and the map (no engine .data left
+   internal). port/dr_ext_data.c copies hole to room in a constructor of
+   priority 101: after the PSRAM is mapped, before the other constructors
+   (libdethrace has none) and app_main. The PSRAM heap leaves
+   .ext_ram_noinit alone. Internal still: the port's (default) files (1028
+   bytes of .data) and the engine's .sdata and .sbss (552 and 680 bytes:
+   the code may reach them through gp).
+   The IRAM moves are only in CACHE=512 (sdkconfigs/cache512 has each
+   option, its reason and its bytes): heap functions 6702, panic handler
+   2758, libc locks 1260, I2C master ISR 868, GDMA ISR and control 1150,
+   pax-gfx setters 2582 (linker.lf). 15320 bytes in all. Not possible here:
+   FreeRTOS ISR functions, esp_system, log, esp_timer, libc misc (all need
+   SPI_FLASH_AUTO_SUSPEND), the ROM flash driver (not on the P4), the LP
+   RAM as heap (sdkconfigs/general: an SD buffer there fails its DMA).
+   esp_idf_size, DIRAM used and free:
+   build 39 release: 247830 used, 193466 free of 441296.
+   this, release 256 KB: 114998 used, 326298 free (debug 124630).
+   this, release 512 KB: 99678 used, 79474 free of 179152 (debug 106630).
+   Internal heap at 512 KB (rev < 3, heap/port/esp32p4/memory_layout.c):
+   0x4ff00000 to 0x4ff3afc0 and the ROM stack (0x5040, only after start),
+   less the static part: 162466 bytes in the release build, 155514 in the
+   debug build, plus 8 KB SPM. Build 39 had 276458 (release); this 256 KB
+   release has 409290. Against the about 145 KB the heap took in a race
+   (39c) that is about 17 KB to spare. But build 39 had 48 KB free of
+   276458 in a race: if all of those 228 KB are needed, 512 KB does not
+   fit. The heap map of the badge decides.
+   App: release 0x1bf1b0 (13% free), release 512 KB 0x1beeb0, debug
+   0x1e9100 (4% free): the room's bound adds 4.7 KB to the image.
+   Checks: every build's verify says OK. The debug build logs at start
+   "... image and copy match" or "... DIFFER". Negative controls: one bit
+   changed in a copy of the app image, verify fails ("the image differs
+   ... at byte 1000", "do not match the trailer CRC"); dr_ext_data.c built
+   on the PC with a fake image: match, and with DR_EXT_DATA_NEGATIVE (one
+   bit of the copy changed) DIFFER. cmake -DDR_EXT_DATA_NEGATIVE=1 makes
+   the same for the badge.
+   PC: chain 22edbbfe (dethrace_pipe, bench frames=600, 320x200): the PC
+   build has none of this.
+   To measure on the badge: the release 256 KB build against build 39 (is
+   the data in PSRAM slower?), the 512 KB release against the 256 KB one,
+   the internal heap in a race at 512 KB (free, largest block), and the
+   debug builds' check lines.
+
 ## Lessons for the skill
 
 - pdMS_TO_TICKS(n) is 0 for n below one tick (10 ms at the default
@@ -946,3 +1002,13 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   a hash of the struct's fields by name, which does not depend on the
   layout, did. Source: port/dr_peds.h, port/dr_peds.c (build 39x). Badge:
   not yet. Belongs: symptoms.md (slow), diagnostics.md.
+- ESP-IDF puts no initialised data in PSRAM, but the build can: a hole
+  in .flash.rodata and a room in .ext_ram_noinit (a generated assembly
+  file), a linker script after sections.ld that links the data at the
+  room, a post-link step that copies the bytes into the hole and makes
+  the section NOBITS, and a constructor that copies at start. Traps:
+  INSERT breaks the link with --enable-non-contiguous-regions (TLS
+  sections not adjacent); --gc-sections drops the room unless code names
+  it; the bootloader takes one DROM segment, so the hole must be inside
+  .flash.rodata; keep .sdata internal (gp). Source: tools/dr_ext_data.py
+  (build 40x). Badge: not yet. Belongs: scaffold.md (memory).

@@ -246,6 +246,7 @@ set(port_srcs
     ${P}/dr_cd.c
     ${P}/dr_files.c
     ${P}/dr_sdcache.c
+    ${P}/dr_ext_data.c
     ${P}/stb_vorbis_impl.c
 )
 
@@ -333,6 +334,44 @@ endforeach()
 set_property(SOURCE ${P}/stb_vorbis_impl.c APPEND PROPERTY COMPILE_OPTIONS -w)
 if(DETHRACE_RELEASE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DETHRACE_RELEASE=1)
+endif()
+
+# --- the engine's initialised data in PSRAM (Kconfig, CONFIG_DR_DATA_IN_PSRAM)
+
+if(CONFIG_DR_DATA_IN_PSRAM)
+    # The hole in flash, the room in PSRAM (dr_ext_image.S, a library of its
+    # own) and the linker script for .dr_ext.data, written from the archive
+    # after it is built (tools/dr_ext_data.py gen).
+    idf_build_get_property(python PYTHON)
+    set(ext_tool ${CMAKE_CURRENT_LIST_DIR}/../../tools/dr_ext_data.py)
+    set(ext_s ${CMAKE_CURRENT_BINARY_DIR}/dr_ext_image.S)
+    set(ext_ld ${CMAKE_CURRENT_BINARY_DIR}/dr_ext_data.ld)
+    add_custom_command(OUTPUT ${ext_s} ${ext_ld}
+        COMMAND ${python} ${ext_tool} gen --objdump ${CMAKE_OBJDUMP} --archive $<TARGET_FILE:${COMPONENT_LIB}>
+            --lf ${CMAKE_CURRENT_LIST_DIR}/linker.lf --asm ${ext_s} --ld ${ext_ld}
+        DEPENDS ${COMPONENT_LIB} ${CMAKE_CURRENT_LIST_DIR}/linker.lf ${ext_tool}
+        VERBATIM)
+    add_library(dr_ext_image STATIC ${ext_s})
+    target_link_libraries(${COMPONENT_LIB} INTERFACE dr_ext_image)
+    # The script names dr_ext_room, which sections.ld places: it must come
+    # after sections.ld on the command line, a link option of esp_system.
+    idf_component_get_property(sys_lib esp_system COMPONENT_LIB)
+    get_target_property(sys_opts ${sys_lib} INTERFACE_LINK_OPTIONS)
+    list(FIND sys_opts "SHELL:-T sections.ld" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "dr_ext_data: no -T sections.ld in esp_system's link options: ${sys_opts}")
+    endif()
+    math(EXPR at "${at} + 1")
+    list(INSERT sys_opts ${at} "SHELL:-T ${ext_ld}")
+    set_property(TARGET ${sys_lib} PROPERTY INTERFACE_LINK_OPTIONS "${sys_opts}")
+    idf_build_set_property(__LINK_DEPENDS ${ext_ld} APPEND)
+    # port/dr_ext_data.c does the copy, in a constructor: it must be linked,
+    # and dr_ext_image.S with it.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-u dr_ext_data_copy" "-u dr_ext_image")
+    # The negative control of the debug build's check: cmake -DDR_EXT_DATA_NEGATIVE=1.
+    if(DR_EXT_DATA_NEGATIVE)
+        set_property(SOURCE ${P}/dr_ext_data.c APPEND PROPERTY COMPILE_DEFINITIONS DR_EXT_DATA_NEGATIVE=1)
+    endif()
 endif()
 
 # --- the second core's drawing objects (port/dr_pipe.c) ------------------
