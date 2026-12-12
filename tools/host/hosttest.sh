@@ -24,6 +24,12 @@
 #       DATA in $HOST_OUT/carma (delete it after a change of CARMA).
 #   HOST_HIRES=0                     320x200 (the badge's default) instead
 #       of 640x480.
+#   HOST_DRIVE=<s>                   drive for s seconds instead of 8;
+#       race1.png is taken half way.
+#   HOST_COCKPIT=1                   press C half way (after race1.png):
+#       the cockpit view for the second half.
+#   HOST_STEER=1                     steer left and right in turns, a short
+#       press every 5 s, so a long drive does not end against a wall.
 
 set -uo pipefail
 
@@ -129,12 +135,33 @@ k Return 6   # skill
 k Return 15  # start race
 k Return 20  # grid: the race
 # Accelerate: keypad 8 in the default key map (DATA/KEYMAP_0.TXT; the
-# arrows only move the camera and the menus). KP_Up is that key.
+# arrows only move the camera and the menus). KP_Up is that key. Keypad 4
+# and 6 steer.
+DRIVE=${HOST_DRIVE:-8}
+HALF=$((DRIVE / 2))
+STEER=KP_Left
+drive() {
+    local left=$1
+    while [ "$left" -gt 0 ]; do
+        if [ -n "${HOST_STEER:-}" ] && [ "$left" -ge 5 ]; then
+            sleep 4.6
+            xdotool keydown $STEER
+            sleep 0.4
+            xdotool keyup $STEER
+            [ $STEER = KP_Left ] && STEER=KP_Right || STEER=KP_Left
+            left=$((left - 5))
+        else
+            sleep "$left"
+            left=0
+        fi
+    done
+}
 xdotool keydown KP_Up
 import -window root "${SHOT}_grid.png"
-sleep 4
+drive $HALF
 import -window root "${SHOT}_race1.png"
-sleep 4
+[ -n "${HOST_COCKPIT:-}" ] && k c 0
+drive $((DRIVE - HALF))
 xdotool keyup KP_Up
 import -window root "${SHOT}_race2.png"
 
@@ -153,4 +180,4 @@ GPID=
 
 echo "log: $LOG"
 echo "screenshots: ${SHOT}_{grid,race1,race2}.png"
-grep -E '^(pipe check|help check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20
+grep -E '^(pipe check|help check|state check|wait check|zpt check|pow2 check|p2 addr check|addr check|trap|x87_slow_adds)' "$LOG" | tail -20

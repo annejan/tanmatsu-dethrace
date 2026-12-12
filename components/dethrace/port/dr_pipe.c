@@ -26,8 +26,15 @@
 //     c1_TriangleSetup_*() below, which copies the job's state into the
 //     c1_ globals and returns: the copy then draws exactly what the
 //     original would have drawn after its set-up.
-// A job carries copies of the three vertices: the drawing code reads them
-// through workspace.v0 to v2, and softrend reuses its vertex buffers.
+// A job carries only the fields of the set-up state that the drawing after
+// that set-up reads (port/dr_state_lists.h, made by
+// tools/gen_state_lists.py), not the whole state; the rest of the c1_
+// globals keep what an earlier triangle left there. The drawing reads no
+// vertex: the copy gets pointers to three dummy vertices (on the PC in a
+// page that may not be read).
+// Check builds that run more of upstream's code in the drawing (the
+// emulated paths of DR_P2_ADDR_CHECK, DR_ZPT_CHECK, DR_POW2_CHECK) read
+// more than the lists hold: they move the whole state and the vertices.
 //
 // A block whose function has no copy (an object not in the copied set, a
 // line, a point) or that never calls a wrapped set-up is drawn on the game
@@ -39,6 +46,10 @@
 // DR_PIPE_CHECK (host test): no second thread. Every few triangles are
 // drawn both ways, the original way and through the copy, on copies of
 // the colour and depth buffers, and compared.
+// DR_STATE_CHECK (host test, with DR_PIPE_CHECK): every triangle is drawn
+// by the copy twice, from the same buffers: with the whole state and the
+// vertex copies (as before the lists), and with the list only, every other
+// c1_ field poisoned first. The buffers must come out the same.
 
 #include <setjmp.h>
 #include <stdatomic.h>
@@ -63,10 +74,32 @@
 #else
 #include <pthread.h>
 #include <sched.h>
+#include <sys/mman.h>
 #endif
 
 #ifndef DR_PIPE_JOBS
 #define DR_PIPE_JOBS 64
+#endif
+
+#ifdef DR_STATE_CHECK
+#define DR_PIPE_CHECK
+#endif
+// The builds that move the whole state (see above). DR_STATE_LISTS_ALWAYS
+// (host test): the lists anyway, to see if they also hold what upstream's
+// emulated code reads.
+#if (defined(DR_P2_ADDR_CHECK) || defined(DR_ZPT_CHECK) || defined(DR_POW2_CHECK)) && !defined(DR_STATE_LISTS_ALWAYS)
+#define DR_STATE_FULL
+#ifdef DR_STATE_CHECK
+#error "DR_STATE_CHECK checks the lists, which these check builds do not use"
+#endif
+#endif
+// A job with the whole state and the vertices: for those builds, and as the
+// reference of DR_STATE_CHECK.
+#if defined(DR_STATE_FULL) || defined(DR_STATE_CHECK)
+#define DR_JOB_FULL
+#endif
+#if defined(DR_STATE_CHECK) || defined(DR_HELP_POISON)
+#define DR_POISON
 #endif
 
 // --- The state of a set-up ------------------------------------------------
@@ -155,6 +188,23 @@ typedef struct {
         P##temporary_intensity = (s)->temporary_intensity;                                                     \
     } while (0)
 
+// The part of the state a job carries: for each set-up a struct with the
+// fields of its list (port/dr_state_lists.h), and a union of those.
+#ifndef DR_STATE_FULL
+#include "dr_state_lists.h"
+#define DR_SLIM_FIELD(g, f, id) __typeof__(g f) id;
+#define DR_PIPE_FN(name)
+#define DR_PIPE_SETUP(name) typedef struct { DR_STATE_LIST_##name(DR_SLIM_FIELD) } dr_slim_##name;
+#include "dr_pipe_list.h"
+#undef DR_PIPE_SETUP
+typedef union {
+#define DR_PIPE_SETUP(name) dr_slim_##name name;
+#include "dr_pipe_list.h"
+#undef DR_PIPE_SETUP
+} dr_slim;
+#undef DR_PIPE_FN
+#endif
+
 // --- Jobs -----------------------------------------------------------------
 
 typedef void (*dr_tri_fn)(brp_block*, brp_vertex*, brp_vertex*, brp_vertex*);
@@ -167,13 +217,21 @@ typedef struct {
     brp_block*  block;
     dr_call_fn* call;  // instead of a triangle: call(arg[0..3]) (queue_call())
     void*       arg[4];
+#ifdef DR_JOB_FULL
     brp_vertex  v[3];
     dr_state    state;
+#endif
+#ifndef DR_STATE_FULL
+    dr_slim     slim;
+#endif
     // The pixels it may touch, with a margin, in its colour buffer (and
     // the same in its depth buffer): see overlap().
     const void* cbase;
     const void* zbase;
     int32_t     stride, x0, y0, x1, y1;
+#ifdef DR_HELP_CHECK
+    int32_t     zstride, cheight, zheight;  // the rest of the buffers
+#endif
 } dr_job;
 
 enum { JOB_QUEUED, JOB_WORKER, JOB_GAME, JOB_DONE };
@@ -227,6 +285,7 @@ unsigned long long dr_pipe_wait_us, dr_pipe_busy_us;
 unsigned long long dr_pipe_wait_full_us, dr_pipe_wait_sync_us, dr_pipe_inside_us;
 static int64_t     inside_since;
 
+#ifdef DR_JOB_FULL
 // Points the state's pointers into the three vertices at the job's copies:
 // workspace.v0 to v2, the registers and top_mid_bot_vertices. The only
 // places that hold them (host test: every word of 1 million set-ups).
@@ -249,25 +308,197 @@ static void retarget(dr_job* job, brp_vertex* const orig[3]) {
         job->state.regs[k].ptr_v = retarget_one(job, orig, job->state.regs[k].ptr_v);
     }
 }
+#endif
+
+// The vertices a triangle function gets when it draws a job: the job's
+// copies, or with the lists three dummies (the drawing reads no vertex).
+// On the PC the dummies are in a page that may not be read, so a drawing
+// that reads one stops the game.
+#ifdef DR_STATE_FULL
+#define JOB_V(job) &(job)->v[0], &(job)->v[1], &(job)->v[2]
+static int init_dummies(void) {
+    return 1;
+}
+#else
+#define JOB_V(job) dummy_v[0], dummy_v[1], dummy_v[2]
+static brp_vertex* dummy_v[3];
+#ifdef ESP_PLATFORM
+static brp_vertex dummy_store[3];
+#endif
+static void* noaccess;  // the page, on the PC
+static int   init_dummies(void) {
+#ifdef ESP_PLATFORM
+    char* p = (char*)dummy_store;
+#else
+    char* p = mmap(NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return 0;
+    }
+    noaccess = p;
+#endif
+    for (int k = 0; k < 3; k++) {
+        dummy_v[k] = (brp_vertex*)(p + k * sizeof(brp_vertex));
+    }
+    return 1;
+}
+#endif
+
+#ifdef DR_POISON
+// Check builds: garbage over the set-up state of one core (P empty: the
+// game task's, c1_: the copy's), a different kind each time: random words,
+// all 0x00, all 0xFF, or pointers into the page that may not be read.
+#include <signal.h>
+#include <unistd.h>
+#ifdef DR_STATE_FULL
+#error "the poison checks check the lists, which this build does not use"
+#endif
+static uint32_t poison_rnd = 0x2545f491u;
+static unsigned poison_n;
+static void     poison(void* p, size_t size, unsigned kind) {
+    unsigned char* b = p;
+    for (size_t i = 0; i < size; i += 8) {
+        unsigned char w[8];
+        if (kind % 4 == 0) {
+            for (int k = 0; k < 8; k += 4) {
+                poison_rnd ^= poison_rnd << 13;
+                poison_rnd ^= poison_rnd >> 17;
+                poison_rnd ^= poison_rnd << 5;
+                memcpy(w + k, &poison_rnd, 4);
+            }
+        } else if (kind % 4 == 3) {
+            const uint64_t q = (uintptr_t)noaccess + (i & 0xff8);
+            memcpy(w, &q, 8);
+        } else {
+            memset(w, kind % 4 == 1 ? 0x00 : 0xff, 8);
+        }
+        memcpy(b + i, w, size - i < 8 ? size - i : 8);
+    }
+}
+#define DR_POISON_ONE(P, g, n) poison(&P##g, sizeof(P##g), n)
+#define DR_POISON_ALL(P, n)                                                                                \
+    do {                                                                                                   \
+        DR_POISON_ONE(P, work, n);                                                                         \
+        DR_POISON_ONE(P, workspace, n);                                                                    \
+        DR_POISON_ONE(P, workspaceA, n);                                                                   \
+        DR_POISON_ONE(P, x86_state, n);                                                                    \
+        DR_POISON_ONE(P, eax, n);                                                                          \
+        DR_POISON_ONE(P, ebx, n);                                                                          \
+        DR_POISON_ONE(P, ecx, n);                                                                          \
+        DR_POISON_ONE(P, edx, n);                                                                          \
+        DR_POISON_ONE(P, esi, n);                                                                          \
+        DR_POISON_ONE(P, edi, n);                                                                          \
+        DR_POISON_ONE(P, ebp, n);                                                                          \
+        DR_POISON_ONE(P, top_mid_bot_vertices, n);                                                         \
+        DR_POISON_ONE(P, xr_yr, n);                                                                        \
+        DR_POISON_ONE(P, wr_sr, n);                                                                        \
+        DR_POISON_ONE(P, wmin_4, n);                                                                       \
+        DR_POISON_ONE(P, u_base, n);                                                                       \
+        DR_POISON_ONE(P, v_base, n);                                                                       \
+        DR_POISON_ONE(P, q0, n);                                                                           \
+        DR_POISON_ONE(P, q1, n);                                                                           \
+        DR_POISON_ONE(P, q2, n);                                                                           \
+        DR_POISON_ONE(P, maxuv, n);                                                                        \
+        DR_POISON_ONE(P, temp, n);                                                                         \
+        DR_POISON_ONE(P, temporary_intensity, n);                                                          \
+    } while (0)
+
+// A read through a poisoned pointer or of a dummy vertex: say so and stop.
+#ifdef DR_STATE_CHECK
+static void state_report(void);
+#endif
+static void poison_fault(int sig, siginfo_t* si, void* uc) {
+    (void)sig, (void)uc;
+    fprintf(stderr, "state check: fault at %p, a field or a vertex missing from a list\n", si->si_addr);
+#ifdef DR_STATE_CHECK
+    state_report();
+#endif
+    _exit(3);
+}
+static void poison_init(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = poison_fault;
+    sa.sa_flags     = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+}
+#endif
+
+#ifdef DR_STATE_CHECK
+static int sc_full;  // the copy's set-up loads the whole state (state_check())
+#define FULL_FOR_CHECK(job)                    \
+    if (sc_full) {                             \
+        DR_STATE_LOAD(&(job)->state, c1_);     \
+        return;                                \
+    }
+#else
+#define FULL_FOR_CHECK(job)
+#endif
+#ifdef DR_HELP_POISON
+#define HELP_POISON() DR_POISON_ALL(, poison_n++)
+#else
+#define HELP_POISON()
+#endif
 
 // --- The set-up wrappers (game task) and stubs (second core) -------------
+
+// Saving the set-up state into a job and loading it from one: the fields of
+// the set-up's list (port/dr_state_lists.h), or the whole state.
+#ifdef DR_STATE_FULL
+#define DR_STATE_HAS(name) 1
+#define JOB_SAVE(job, name) DR_STATE_SAVE(&(job)->state, )
+#define JOB_LOAD(job, name, P) DR_STATE_LOAD(&(job)->state, P)
+#else
+#define DR_STATE_HAS(name) DR_STATE_HAS_##name
+#define DR_SLIM_SAVE(g, f, id) s->id = g f;
+#define DR_SLIM_LOAD_(g, f, id) g f = s->id;
+#define DR_SLIM_LOAD_c1_(g, f, id) c1_##g f = s->id;
+#define JOB_SAVE(job, name)                              \
+    do {                                                 \
+        dr_slim_##name* const s = &(job)->slim.name;     \
+        DR_STATE_LIST_##name(DR_SLIM_SAVE)               \
+        (void)s;                                         \
+    } while (0)
+#define JOB_LOAD(job, name, P)                                 \
+    do {                                                       \
+        const dr_slim_##name* const s = &(job)->slim.name;     \
+        DR_STATE_LIST_##name(DR_SLIM_LOAD_##P)                 \
+        (void)s;                                               \
+    } while (0)
+#endif
+
+// A set-up with no list: the game task draws the triangle itself (the
+// original goes on after the set-up), once the second core has drawn the
+// triangles before it.
+static void flush(void);
+__attribute__((unused)) static void no_list(void) {
+    capturing = NULL;
+    flush();
+}
 
 #define DR_PIPE_FN(name)
 #define DR_PIPE_SETUP(name)                                                     \
     void __real_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2);         \
     void __wrap_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2) {        \
         if (helping != NULL) {                                                  \
-            DR_STATE_LOAD(&helping->state, );                                   \
+            HELP_POISON();                                                      \
+            JOB_LOAD(helping, name, );                                          \
             return;                                                             \
         }                                                                       \
         __real_##name(v0, v1, v2);                                              \
         if (capturing != NULL) {                                                \
-            DR_STATE_SAVE(&capturing->state, );                                 \
+            if (!DR_STATE_HAS(name)) {                                          \
+                no_list();                                                      \
+                return;                                                         \
+            }                                                                   \
+            JOB_SAVE(capturing, name);                                          \
             longjmp(capture_jmp, 1);                                            \
         }                                                                       \
     }                                                                           \
     void c1_##name(brp_vertex* v0, brp_vertex* v1, brp_vertex* v2) {            \
-        DR_STATE_LOAD(&drawing->state, c1_);                                    \
+        dr_job* const job = drawing; /* volatile: read once */                  \
+        FULL_FOR_CHECK(job)                                                     \
+        JOB_LOAD(job, name, c1_);                                               \
     }
 #include "dr_pipe_list.h"
 #undef DR_PIPE_SETUP
@@ -299,7 +530,7 @@ static void draw_job(dr_job* job) {
         return;
     }
     drawing = job;
-    job->fn(job->block, &job->v[0], &job->v[1], &job->v[2]);
+    job->fn(job->block, JOB_V(job));
 }
 
 // Moves tail past the jobs drawn, by either side (not past wnext: the
@@ -335,13 +566,17 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 
 // The game task, while it waits: draws one queued triangle that touches no
 // pixel of a job before it that is not drawn yet, with the original
-// functions and its own globals (the caller saves and restores them).
+// functions and its own globals. Before the first it draws in a wait, it
+// saves its globals (help_saved), and the wait puts them back at its end:
+// a wait that draws nothing changes nothing and copies nothing.
 // Looks at the first HELP_LOOK jobs after the one the second core is at.
 // Returns 0 if it found none.
 #ifndef HELP_LOOK
 #define HELP_LOOK 24
 #endif
 unsigned long dr_pipe_helped;
+static dr_state help_state;
+static int      help_saved;
 __attribute__((unused)) static int help_one(void) {
     const unsigned t = atomic_load(&tail);
     const unsigned w = atomic_load(&wnext);
@@ -372,8 +607,12 @@ __attribute__((unused)) static int help_one(void) {
             atomic_store(&game_job, 0);
             continue;
         }
+        if (!help_saved) {
+            DR_STATE_SAVE(&help_state, );
+            help_saved = 1;
+        }
         helping = c;
-        c->orig(c->block, &c->v[0], &c->v[1], &c->v[2]);
+        c->orig(c->block, JOB_V(c));
         helping = NULL;
         atomic_store(&ST(c), JOB_DONE);
         atomic_store(&game_job, 0);
@@ -432,23 +671,15 @@ static void wait_for(unsigned until) {
     }
     atomic_store(&game_waits_for, until);
     atomic_store(&game_waits, 1);
-    static dr_state saved;
-    int             helped = 0;
+    help_saved = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
-        if (!helped) {
-            DR_STATE_SAVE(&saved, );
-        }
         if (help_one()) {
-            helped = 1;
             continue;
-        }
-        if (!helped) {
-            helped = -1;  // saved, nothing drawn
         }
         xSemaphoreTake(done, 1);  // a tick at most, should a give be missed
     }
-    if (helped != 0) {
-        DR_STATE_LOAD(&saved, );
+    if (help_saved) {
+        DR_STATE_LOAD(&help_state, );  // help_one() saved them
     }
     atomic_store(&game_waits, 0);
     xSemaphoreTake(done, 0);  // a late give: not for the next wait
@@ -512,8 +743,8 @@ static void wait_for(unsigned until) {
     if (t == h) {
         return;
     }
-    static dr_state saved;
-    DR_STATE_SAVE(&saved, );
+    DR_STATE_SAVE(&help_state, );
+    help_saved = 1;  // so help_one() saves nothing
     // The buffers: those of the first triangle; every triangle must use them.
     const dr_job* first = NULL;
     int           same  = 1;
@@ -530,8 +761,8 @@ static void wait_for(unsigned until) {
     }
     size_t sc = 0, sz = 0;
     if (first != NULL) {
-        sc = (size_t)first->state.work.colour.stride_b * first->state.work.colour.height;
-        sz = (size_t)first->state.work.depth.stride_b * first->state.work.depth.height;
+        sc = (size_t)first->stride * first->cheight;
+        sz = (size_t)first->zstride * first->zheight;
     }
     if (first == NULL || !same || sc > (1u << 22) || sz > (1u << 22)) {
         hc_skipped++;
@@ -541,11 +772,11 @@ static void wait_for(unsigned until) {
         }
         atomic_store(&wnext, h);
         atomic_store(&tail, h);
-        DR_STATE_LOAD(&saved, );
+        DR_STATE_LOAD(&help_state, );
         return;
     }
-    uint8_t* c = (uint8_t*)first->state.work.colour.base;
-    uint8_t* z = (uint8_t*)first->state.work.depth.base;
+    uint8_t* c = (uint8_t*)first->cbase;
+    uint8_t* z = (uint8_t*)first->zbase;
     memcpy(hc_snap_c, c, sc);
     memcpy(hc_snap_z, z, sz);
     for (unsigned i = t; i != h; i++) {
@@ -559,8 +790,8 @@ static void wait_for(unsigned until) {
         memcpy(hc_ref_z, z, sz);
         draw_job(j);
         hc_boxed++;
-        const int32_t rows = (int32_t)first->state.work.colour.height;
-        const int32_t sbc = first->state.work.colour.stride_b, sbz = first->state.work.depth.stride_b;
+        const int32_t rows = first->cheight;
+        const int32_t sbc = first->stride, sbz = first->zstride;
         int           out = 0;
         for (int32_t y = 0; y < rows && !out; y++) {
             for (int32_t x = 0; x < sbc && !out; x++) {
@@ -599,7 +830,7 @@ static void wait_for(unsigned until) {
         memcpy(c, hc_ref_c, sc);
         memcpy(z, hc_ref_z, sz);
     }
-    DR_STATE_LOAD(&saved, );
+    DR_STATE_LOAD(&help_state, );
 }
 #elif !defined(DR_PIPE_CHECK)
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -634,21 +865,40 @@ static void wait_a_little(void) {
     sched_yield();
 }
 
+#ifdef DR_WAIT_CHECK
+// Host test of the save and restore around a wait: the game task's set-up
+// state must be the same after every wait as before it.
+static unsigned long wc_waits, wc_helped, wc_differ;
+static dr_state      wc_before, wc_after;
+static void          wc_report(void) {
+    fprintf(stderr, "wait check: %lu waits, %lu of them drew, %lu changed the state\n", wc_waits, wc_helped,
+            wc_differ);
+}
+#endif
+
 static void wait_for(unsigned until) {
-    static dr_state saved;
-    int             saved_it = 0;
+#ifdef DR_WAIT_CHECK
+    memset(&wc_before, 0, sizeof(wc_before));
+    DR_STATE_SAVE(&wc_before, );
+#endif
+    help_saved = 0;
     while ((int)(atomic_load(&tail) - until) < 0) {
-        if (!saved_it) {
-            DR_STATE_SAVE(&saved, );
-            saved_it = 1;
-        }
         if (!help_one()) {
             wait_a_little();
         }
     }
-    if (saved_it) {
-        DR_STATE_LOAD(&saved, );
+    if (help_saved) {
+        DR_STATE_LOAD(&help_state, );  // help_one() saved them
     }
+#ifdef DR_WAIT_CHECK
+    memset(&wc_after, 0, sizeof(wc_after));
+    DR_STATE_SAVE(&wc_after, );
+    wc_waits++;
+    wc_helped += help_saved;
+    if (memcmp(&wc_before, &wc_after, sizeof(wc_before)) != 0 && wc_differ++ < 10) {
+        fprintf(stderr, "wait check: a wait changed the state%s\n", help_saved ? " (it drew)" : "");
+    }
+#endif
 }
 
 static int64_t now_us(void) {
@@ -657,6 +907,9 @@ static int64_t now_us(void) {
 
 static int start_worker(void) {
     pthread_t thread;
+#ifdef DR_WAIT_CHECK
+    atexit(wc_report);
+#endif
     jobs = malloc(sizeof(dr_job) * DR_PIPE_JOBS);
     return jobs != NULL && pthread_create(&thread, NULL, worker, NULL) == 0;
 }
@@ -773,21 +1026,81 @@ static int buffers(void) {
 }
 #endif
 
+#ifdef DR_STATE_CHECK
+#ifndef DR_STATE_CHECK_EVERY
+#define DR_STATE_CHECK_EVERY 1
+#endif
+static unsigned long sc_checked, sc_differ;
+static uint8_t *     sc_snap_c, *sc_snap_z, *sc_full_c, *sc_full_z;
+
+static void state_report(void) {
+    fprintf(stderr, "state check: %lu triangles drawn with the whole state and with the list only, %lu differ\n",
+            sc_checked, sc_differ);
+}
+
+// Draws a job with the copy twice, from the same buffers: with the whole
+// state and the vertex copies, as before the lists, and with the fields of
+// its list only, every c1_ field poisoned first and dummy vertices.
+// Leaves the second picture, or the first if they differ.
+static void state_check(dr_job* job) {
+    static unsigned long n;
+    if (n++ % DR_STATE_CHECK_EVERY != 0 || !buffers()) {
+        draw_job(job);
+        return;
+    }
+    if (sc_snap_c == NULL) {
+        sc_snap_c = malloc(1 << 22);
+        sc_snap_z = malloc(1 << 22);
+        sc_full_c = malloc(1 << 22);
+        sc_full_z = malloc(1 << 22);
+    }
+    uint8_t* c = work.colour.base;
+    uint8_t* z = work.depth.base;
+    memcpy(sc_snap_c, c, size_c);
+    memcpy(sc_snap_z, z, size_z);
+    sc_full = 1;
+    drawing = job;
+    job->fn(job->block, &job->v[0], &job->v[1], &job->v[2]);
+    sc_full = 0;
+    memcpy(sc_full_c, c, size_c);
+    memcpy(sc_full_z, z, size_z);
+    memcpy(c, sc_snap_c, size_c);
+    memcpy(z, sc_snap_z, size_z);
+    DR_POISON_ALL(c1_, poison_n++);
+    draw_job(job);
+    sc_checked++;
+    if (memcmp(sc_full_c, c, size_c) != 0 || memcmp(sc_full_z, z, size_z) != 0) {
+        if (sc_differ++ < 10) {
+            fprintf(stderr, "state check: %s differs (poison %u)\n",
+                    job->block->identifier ? job->block->identifier : "?", (poison_n - 1) % 4);
+        }
+        memcpy(c, sc_full_c, size_c);
+        memcpy(z, sc_full_z, size_z);
+    }
+}
+#endif
+
 // The rectangle of pixels a triangle may touch: its vertices' screen
 // coordinates (pixels from the buffer's 0,0, work.h) with 2 pixels of
-// margin for the rasterisers' rounding.
-static void set_box(dr_job* job) {
-    float x0 = job->v[0].comp_f[C_SX], x1 = x0, y0 = job->v[0].comp_f[C_SY], y1 = y0;
+// margin for the rasterisers' rounding. From the vertices and the game
+// task's globals right after the set-up, which the job got.
+static void set_box(dr_job* job, brp_vertex* const v[3]) {
+    float x0 = v[0]->comp_f[C_SX], x1 = x0, y0 = v[0]->comp_f[C_SY], y1 = y0;
     for (int i = 1; i < 3; i++) {
-        const float x = job->v[i].comp_f[C_SX], y = job->v[i].comp_f[C_SY];
+        const float x = v[i]->comp_f[C_SX], y = v[i]->comp_f[C_SY];
         x0 = x < x0 ? x : x0;
         x1 = x > x1 ? x : x1;
         y0 = y < y0 ? y : y0;
         y1 = y > y1 ? y : y1;
     }
-    job->cbase  = job->state.work.colour.base;
-    job->zbase  = job->state.work.depth.base;
-    job->stride = job->state.work.colour.stride_b;
+    job->cbase  = work.colour.base;
+    job->zbase  = work.depth.base;
+    job->stride = work.colour.stride_b;
+#ifdef DR_HELP_CHECK
+    job->zstride = work.depth.stride_b;
+    job->cheight = (int32_t)work.colour.height;
+    job->zheight = (int32_t)work.depth.height;
+#endif
     job->x0     = (int32_t)x0 - 2;
     job->x1     = (int32_t)x1 + 2;
     job->y0     = (int32_t)y0 - 2;
@@ -821,12 +1134,17 @@ static int capture(dr_block_info* info, brp_block* block, brp_vertex* v0, brp_ve
         return 0;
     }
     capturing = NULL;
-    memcpy(&job->v[0], v0, sizeof(brp_vertex));
-    memcpy(&job->v[1], v1, sizeof(brp_vertex));
-    memcpy(&job->v[2], v2, sizeof(brp_vertex));
+#ifdef DR_JOB_FULL
+#ifdef DR_STATE_CHECK
+    DR_STATE_SAVE(&job->state, );  // the reference: the whole state
+#endif
+    memcpy(&job->v[0], capture_v[0], sizeof(brp_vertex));
+    memcpy(&job->v[1], capture_v[1], sizeof(brp_vertex));
+    memcpy(&job->v[2], capture_v[2], sizeof(brp_vertex));
     retarget(job, capture_v);
+#endif
     job->orig = (dr_tri_fn)info->orig;
-    set_box(job);
+    set_box(job, capture_v);
     return 1;
 }
 
@@ -888,8 +1206,12 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
     }
     info->mode = MODE_PIPE;
     dr_pipe_piped++;
-    // The vertices the copy must not need: the job has its own.
+    // The vertices the copy must not need: the job has its own, or dummies.
+#ifdef DR_STATE_CHECK
+    state_check(job);
+#else
     draw_job(job);
+#endif
     if (compare) {
         checked++;
         if (memcmp(orig_c, work.colour.base, size_c) != 0 || memcmp(orig_z, work.depth.base, size_z) != 0) {
@@ -927,11 +1249,17 @@ void dr_pipe_hook_tables(void (*hook)(brp_block*));
 
 static void enter(void) {
     if (!ready) {
-        ready = start_worker() ? 1 : -1;
+        ready = init_dummies() && start_worker() ? 1 : -1;
         if (ready > 0) {
             dr_pipe_hook_tables(dr_pipe_hook);
 #ifdef DR_PIPE_CHECK
             atexit(check_report);
+#endif
+#ifdef DR_STATE_CHECK
+            atexit(state_report);
+#endif
+#ifdef DR_POISON
+            poison_init();
 #endif
         }
     }

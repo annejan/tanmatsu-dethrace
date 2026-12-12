@@ -54,6 +54,10 @@ Environment variables:
   path given) on the copy of `dr_pipe.c` before it is built.
 - `HC_NEG=1`: the negative control for `DR_HELP_CHECK`. The box overlap
   test in the copy of `dr_pipe.c` always says "no overlap".
+- `STATE_NEG="work, .tsl.direction"`: the negative control for
+  `DR_STATE_CHECK`. That field is left out of every list in the copy of
+  `port/dr_state_lists.h` that is built (next to the copy of
+  `dr_pipe.c`, which includes it from there).
 
 The flags after the build folder go to `dr_pipe.c` only, so they change
 only `dethrace_pipe`. Build one folder for each check mode, then you can
@@ -114,10 +118,20 @@ test, several tests run in parallel. A test takes about 75 s.
 The script presses Return six times, with waits of 4, 2, 4, 6, 15 and
 20 s (new game, driver, name, skill, start race, grid). Then it holds
 keypad 8, the accelerator of the default key map (the arrow keys only
-move the camera). It takes three screenshots and stops the game with
-SIGTERM, so the check reports at exit get into the log. The game runs at
-640x480 (`HOST_HIRES=0`: 320x200, as on the badge), with sound into
+move the camera), for 8 s. It takes three screenshots and stops the game
+with SIGTERM, so the check reports at exit get into the log. The game runs
+at 640x480 (`HOST_HIRES=0`: 320x200, as on the badge), with sound into
 ALSA's null device.
+
+For a longer test: `HOST_DRIVE=<s>` drives for s seconds; `HOST_COCKPIT=1`
+presses C half way, so the second half is in the cockpit view (more
+triangles, closer to the camera); `HOST_STEER=1` steers left and right in
+turns (keypad 4 and 6, a short press every 5 s), so the car does not stand
+against a wall for the rest of the drive. The race's clock ends the race
+about 85 s into the drive, unless the car earns time (the screen is then
+black or says OUT OF TIME): `HOST_DRIVE=76 HOST_COCKPIT=1 HOST_STEER=1`
+drives a whole race, the second half in the cockpit, and the last
+screenshot shows the cockpit.
 
 Output, under `$HOST_OUT` (default `/tmp/dethrace-host`, never in the
 repository):
@@ -152,6 +166,10 @@ the x87 stack had to do a magic-number add the slow way (`port/dr_x87.h`).
 | `DR_PIPE_CHECK` | `build.sh <dir> -DDR_PIPE_CHECK`, run `dethrace_pipe` | `pipe check: N triangles drawn by the copy, M on the game task, K compared, D differ`. Each failure: `pipe check: <block> differs` | `0 differ` |
 | `DR_HELP_CHECK` | `build.sh <dir> -DDR_HELP_CHECK`, run `dethrace_pipe` | `help check: B batches compared, S skipped, D differ; T triangles drawn early` and `help check: N triangles' boxes checked, O changed a pixel outside theirs`. Each failure: `help check: batch of n jobs differs`, `help check: triangle outside its box x0,y0-x1,y1` | `0 differ` and `0 changed a pixel outside` |
 | `DR_HELP_CHECK` with `HC_NEG=1` | `HC_NEG=1 build.sh <dir> -DDR_HELP_CHECK` | as above | must fail: some batches differ (86 in one race) |
+| `DR_HELP_CHECK` with `DR_HELP_POISON` | `build.sh <dir> -DDR_HELP_CHECK -DDR_HELP_POISON` | as `DR_HELP_CHECK`; a fault: `state check: fault at <address>, ...` | as `DR_HELP_CHECK`, and no fault |
+| `DR_STATE_CHECK` | `build.sh <dir> -DDR_STATE_CHECK`, run `dethrace_pipe` | `state check: N triangles drawn with the whole state and with the list only, D differ`, and the pipe check line. Each failure (first 10): `state check: <block> differs (poison K)`; a fault: `state check: fault at <address>, ...` and the counts | `0 differ`, no fault |
+| `DR_STATE_CHECK` with `STATE_NEG=...` | `STATE_NEG="work, .tsl.direction" build.sh <dir> -DDR_STATE_CHECK` | as above | must fail: triangles differ, or a fault |
+| `DR_WAIT_CHECK` | `build.sh <dir> -DDR_WAIT_CHECK`, run `dethrace_pipe` (with the thread) | `wait check: N waits, H of them drew, C changed the state` | `0 changed the state` |
 | `DR_ZPT_CHECK` | `HOST_CFLAGS=-DDR_ZPT_CHECK build.sh <dir>`, run `dethrace` | `zpt check: N scan lines, D differ`. Each failure: `zpt check: <name> scan line of n differs (...)` | `0 differ` |
 | `DR_POW2_CHECK` | `HOST_CFLAGS=-DDR_POW2_CHECK build.sh <dir>`, run `dethrace` | every 2000 compared calls: `pow2 check <name>: N compared, D differ`. Each failure (first 5): `pow2 check: <name> differs (...)` | `0 differ` |
 | `DR_P2_ADDR_CHECK` | `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir>`, run `dethrace` | every 65536 triangles: `p2 addr check: N checked, D differ` (power-of-two textures) and `addr check: N checked, D differ` (any width, no texture). Each failure (first 10): `p2 addr differ: ...`, `addr differ: ...` | `0 differ` |
@@ -167,6 +185,22 @@ What the modes do:
   drawn twice from the same buffers: in order, and with the game task's
   help at random. The buffers must be the same. Every 37th triangle must
   change no pixel outside its screen box.
+- `DR_STATE_CHECK` (it turns on `DR_PIPE_CHECK`): a job carries only the
+  fields of the set-up state that the drawing after its set-up reads
+  (`port/dr_state_lists.h`, made by `tools/gen_state_lists.py`). This mode
+  draws every triangle with the `c1_` copy twice, from the same buffers:
+  once with the whole state and the vertex copies, as before the lists,
+  and once with the list only, after every `c1_` field of the state was
+  overwritten with garbage (in turn random words, all 0x00, all 0xFF,
+  pointers into a page that may not be read) and with dummy vertices in
+  that page. The buffers must be the same. `-DDR_STATE_CHECK_EVERY=n`
+  checks every nth triangle only.
+- `DR_HELP_POISON` (with `DR_HELP_CHECK`): the game task's own set-up
+  state is overwritten with garbage before each triangle it draws early,
+  so that drawing uses the list only, as on the badge.
+- `DR_WAIT_CHECK` (the threaded build): the game task's set-up state must
+  be the same after each wait as before it. The wait saves it only before
+  the first triangle it draws, and puts it back only then.
 - `DR_ZPT_CHECK`, `DR_POW2_CHECK`, `DR_P2_ADDR_CHECK`: the native
   rasteriser code and upstream's emulated code run on the same input,
   and the results are compared (`port/dr_zpt.h`,
@@ -196,6 +230,18 @@ from the same source. These are the differences, and why they are there:
 - `dethrace_pipe` draws on a pthread. On the badge, a FreeRTOS task on
   core 1 does this (the `ESP_PLATFORM` branches of `dr_pipe.c`). The job
   ring, the claim flags and `help_one()` are the same code.
+- The dummy vertices that a job's triangle function gets are in a page
+  that may not be read (on the badge, plain static memory). A drawing that
+  reads a vertex stops the PC build.
+- `HOST_CFLAGS` with `DR_ZPT_CHECK`, `DR_POW2_CHECK` or `DR_P2_ADDR_CHECK`
+  also changes `dethrace_pipe`: these builds run upstream's emulated code
+  in the drawing as well, which reads more of the set-up state than the
+  lists hold, so their jobs carry the whole state and the vertices.
+  `-DDR_STATE_LISTS_ALWAYS` for `dr_pipe.c` makes them use the lists
+  anyway. `HOST_CFLAGS=-DDR_P2_ADDR_CHECK build.sh <dir> -DDR_STATE_CHECK
+  -DDR_STATE_LISTS_ALWAYS` runs upstream's x87 start of every triangle
+  (the badge's fallback) with the lists: 0 differ, and with
+  `STATE_NEG="x86_state, .x87_stack_top"` a fault at the first triangle.
 - `x87_slow_adds` is defined in `tools/host/host_extra.c`, which also
   prints it at exit. On the badge, `port/dr_os.c` defines it.
 - The badge's other `-Wl,--wrap` functions are not in the rig. They are
