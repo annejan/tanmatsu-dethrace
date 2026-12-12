@@ -616,3 +616,12 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
   bsp_device_restart_to_launcher, resume both, BADGELINK. DTR/RTS only
   restart the same app. Source: dr_fputest.c (first version); recipe from
   the DOSBox session. Badge: yes. Belongs: shared-badge.md.
+- Three ideas that measured nothing on the badge (bench, build 35 base,
+  19.74 fps): waking the waiting game task less often (give=0, 4, 16:
+  19.50 to 19.67); a 32-entry cache in front of BrMatrix34Inverse (it
+  computes in soft double, 7% of the game core, but only 24% of its calls
+  repeat a matrix, 33% with 1024 entries: 19.71); a job ring of 256
+  instead of 64 (19.45, slower). The profiler's samples at the end of a
+  critical section were the game task waiting on the semaphore, not lost
+  time. Source: this session's builds 36 and 37, not kept. Badge: yes.
+  Belongs: symptoms.md, "Dead ends".
