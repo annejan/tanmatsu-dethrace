@@ -817,8 +817,36 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    the cockpit view. AppFS was full (another app had removed Carmageddon):
    Amiga lent its room, and I removed Carmageddon again after the races.
    App repository: Nicolai-Electronics/app-repository#296, checks green.
+42. The frame's 2D drawing as jobs on core 1 (branch twod, port/dr_twod.h,
+   8641ed0, ff1d9da): in a frame, the end of a render call no longer
+   waits; DimRectangle(), the masked and onscreen copies, CopyStripImage(),
+   BrPixelmapRectangleCopy() from the back buffer and BrPixelmapLine()
+   are jobs; every other 2D writer waits first (DR_TWOD_SYNC). Bench
+   option twod=0 turns it off. PC: chain 22edbbfe both ways; trap 0
+   exact; defer check 3218 compared, 0 differ; negative controls fail
+   (DR_TWOD_NEG: 897 of 1394 differ; DR_TWOD_TRAPNEG: 2070 exact faults
+   in DimRectangle_upstream). Badge: new chains, different every run
+   with twod on. Dumps: the HUD's dim boxes (damage view, digits). Cause:
+   the badge built upstream's displays.c, not the patched copy, so
+   DimRectangle() drew at once while jobs were queued. bands=0 help=0,
+   lag=300 and fill=0 did not change it.
+43. The patched displays.c in the badge build, and configure fails for any
+   patched .c the build leaves out (c5b7015; negative test: without the
+   swap it stops). Badge, release, A B A B: twod on 22.23 and 22.19 fps
+   outside, 20.58 and 20.52 cockpit; off 22.34 and 22.43, 19.97 and 20.14;
+   chain 98f89783 in all four. Waits 12.0 ms (full 8.3, sync 3.6, end
+   0.1) against 11.7 (full 6.4, end 5.3). PC wait sites: the sync is
+   DoPratcam's BrPixelmapRectangleCopy (its source is not the back
+   buffer), then DoInstruments and ExternalSky.
 
 ## Lessons for the skill
+- A patch that the badge build leaves out still passes every PC check
+  when the PC tree applies all patches: dethrace's patched displays.c was
+  made but upstream's was compiled, and only the badge's own picture chain
+  (different every run) showed it. Check at configure time that each
+  patched source replaces its original in the source list. Source:
+  components/dethrace/CMakeLists.txt (c5b7015), NOTES build 42. Badge:
+  yes. Belongs: scaffold.md (upstream unmodified) and diagnostics.md.
 
 - Time a webcam photo of a bench race from the start of the race, not from the install: the 600-frame bench race ends about 60 s after the app starts, and a photo at 110 s showed the launcher. Source: badge/photo-v020ci.jpg vs photo-race-2.jpg (50 s). Badge: yes. Belongs: tanmatsu unattended.md.
 - On a shared badge AppFS fills up between runs: check appfs_list before an unattended run, ask a peer to lend its room, and give the room back after the run. Source: v0.2.0 release, 2026-12-12. Badge: yes. Belongs: shared-badge.md.
