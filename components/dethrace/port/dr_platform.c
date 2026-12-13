@@ -160,6 +160,7 @@ typedef struct {
     const uint8_t* pixels;
     int            width, height, row_bytes;
 } frame_t;
+static frame_t swapped_frame;  // last_src at the swap: port/dr_pipe.c may flip its pixels (twobuf)
 
 static frame_t frame_of(const br_pixelmap* src) {
     frame_t f = {(const uint8_t*)src->pixels, src->width, src->height, src->row_bytes};
@@ -335,6 +336,9 @@ static void platform_swap(br_pixelmap* back_buffer) {
         present_now(back_buffer);
     }
     last_src = back_buffer;
+    if (back_buffer != NULL) {
+        swapped_frame = frame_of(back_buffer);
+    }
 
     // The frame limit of sdl2.c's limit_fps(): the game's physics and
     // timers run on the clock, the picture rate only needs a top.
@@ -359,8 +363,8 @@ static void platform_palette_changed(br_colour entries[256]) {
     }
     // Fades change the palette and draw nothing: show the last picture
     // again in the new colours.
-    if (last_src != NULL) {
-        present_now(last_src);
+    if (last_src != NULL && swapped_frame.pixels != NULL) {
+        present(&swapped_frame, &stats.wait_us, &stats.convert_us);
     }
 }
 

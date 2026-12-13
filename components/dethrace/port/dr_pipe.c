@@ -2494,17 +2494,95 @@ void __wrap_BrDevPaletteSetEntryOld(int i, br_colour colour) {
 }
 
 void __real_RenderAFrame(int pDepth_mask_on);
+// Two back buffers (bench option twobuf=1). After a deferred swap the
+// conversion and the last frame's jobs still read and write the buffer
+// swapped; the next frame draws into the other one, so it need not wait
+// for them. gBack_screen's pixels change places with a second buffer, and
+// its two sub-pixelmaps (gRender_screen, gRearview_screen: BRender copies
+// the parent's pixels pointer into a sub-pixelmap) follow. The other
+// buffer then holds the frame before the last one: the frame draws every
+// pixel it shows (the bench's picture chain is the check). The first flip
+// copies the frame into the new buffer. Before gBack_screen is freed it
+// gets its own pixels back (dr_pipe_back_free(), from port/dr_present.c's
+// wrap of BrPixelmapFree): BRender frees those with it.
+int                 dr_pipe_two_buffers;
+extern br_pixelmap *gBack_screen, *gRender_screen, *gRearview_screen;
+static br_pixelmap* flip_owner;
+static void*        flip_orig;  // the owner's own pixels
+static void*        flip_mine;  // the second buffer
+static size_t       flip_size;
+static void         flip_subs(void* old, void* now) {
+    if (gRender_screen != NULL && gRender_screen->pixels == old) {
+        gRender_screen->pixels = now;
+    }
+    if (gRearview_screen != NULL && gRearview_screen->pixels == old) {
+        gRearview_screen->pixels = now;
+    }
+}
+static int flip_back_buffer(void) {
+    br_pixelmap* b = gBack_screen;
+    if (!dr_pipe_two_buffers || b == NULL || b->pixels == NULL || b->row_bytes <= 0 || b->height <= 0) {
+        return 0;
+    }
+    const size_t size = (size_t)b->row_bytes * b->height;
+    if (flip_owner != b || flip_size != size) {
+        if (flip_owner == b) {
+            return 0;  // its size changed: one buffer from now on
+        }
+#ifdef ESP_PLATFORM
+        void* mine = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        void* mine = malloc(size);
+#endif
+        if (mine == NULL) {
+            return 0;
+        }
+        flush();
+        memcpy(mine, b->pixels, size);
+        flip_owner = b;
+        flip_orig  = b->pixels;
+        flip_mine  = mine;
+        flip_size  = size;
+    }
+    void* old = b->pixels;
+    void* now = old == flip_orig ? flip_mine : flip_orig;
+    b->pixels = now;
+    flip_subs(old, now);
+    return 1;
+}
+void dr_pipe_back_free(br_pixelmap* pm) {
+    if (pm != NULL && pm == flip_owner) {
+        flush();
+        if (pm->pixels != flip_orig) {
+            flip_subs(pm->pixels, flip_orig);
+            pm->pixels = flip_orig;
+        }
+#ifdef ESP_PLATFORM
+        heap_caps_free(flip_mine);
+#else
+        free(flip_mine);
+#endif
+        flip_owner = NULL;
+        flip_mine  = NULL;
+    }
+}
+void dr_present_frame_flipped(void) __attribute__((weak));
+
 void __wrap_RenderAFrame(int pDepth_mask_on) {
     // After a deferred swap: the last frame's jobs first, in a wait that
     // helps draw them (bands), rather than asleep in the conversion's wait
     // (the conversion is the last of them). The PC: as the badge's wait.
+    // With two back buffers (above) neither, on the badge.
 #ifdef DR_TEX_CHECK
     tc_compare();
 #endif
-    if (frame_swaps != 0 && !dr_pipe_no_start_help) {
+    const int flipped = frame_swaps != 0 && dr_present_frame_flipped && flip_back_buffer();
+    if (frame_swaps != 0 && !dr_pipe_no_start_help && !flipped) {
         flush();
     }
-    if (dr_present_frame) {
+    if (flipped) {
+        dr_present_frame_flipped();
+    } else if (dr_present_frame) {
         dr_present_frame(1);
     } else if (frame_swaps != 0) {
         flush();

@@ -22,6 +22,8 @@ int dr_pipe_twod_rectcopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixel
 int dr_pipe_twod_line(br_pixelmap* dst, br_int_32 x1, br_int_32 y1, br_int_32 x2, br_int_32 y2, br_uint_32 colour)
     __attribute__((weak));
 
+void dr_pipe_back_free(br_pixelmap* pm) __attribute__((weak));
+
 const uint8_t* dr_present_lo;
 const uint8_t* dr_present_hi;
 
@@ -71,6 +73,13 @@ void dr_present_frame(int start) {
         FRAME_WAIT();
     }
     in_frame = start;
+}
+
+// RenderAFrame() starts into the other back buffer (port/dr_pipe.c, bench
+// option twobuf=1): the conversion reads the one swapped, so no wait here;
+// a write into that one still waits (TOUCH).
+void dr_present_frame_flipped(void) {
+    in_frame = 1;
 }
 
 void dr_present_write(const void* pixels) {
@@ -148,6 +157,9 @@ void __real_BrPixelmapFree(br_pixelmap* src);
 void __wrap_BrPixelmapFree(br_pixelmap* src) {
     if (src != NULL) {
         TOUCH(src->pixels);
+        if (dr_pipe_back_free) {
+            dr_pipe_back_free(src);  // its own pixels back, if flipped
+        }
     }
     __real_BrPixelmapFree(src);
 }

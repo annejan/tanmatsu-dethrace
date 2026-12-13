@@ -60,6 +60,8 @@ void dr_present_render(void);
 // (start 0), and a fill writes the pixels at `pixels`: port/dr_pipe.c's
 // wraps of RenderAFrame, BrPixelmapFill and BrPixelmapRectangleFill.
 void dr_present_frame(int start);
+// RenderAFrame() starts in the other back buffer (port/dr_pipe.c, twobuf=1).
+void dr_present_frame_flipped(void);
 void dr_present_write(const void* pixels);
 
 // True inside RenderAFrame(): its swap may be converted on core 1.

@@ -55,6 +55,7 @@ extern int dr_pipe_no_swap __attribute__((weak));
 extern int dr_pipe_no_start_help __attribute__((weak));
 extern int dr_pipe_swap_waits __attribute__((weak));
 extern int dr_pipe_no_shared __attribute__((weak));
+extern int dr_pipe_two_buffers __attribute__((weak));
 extern int dr_platform_pic_hash __attribute__((weak));
 extern unsigned int dr_platform_pic_chain __attribute__((weak));
 extern unsigned long dr_pipe_shared_by_game __attribute__((weak));
@@ -301,6 +302,8 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_twod) dr_pipe_no_twod = !n;
         } else if (strcmp(tok, "swap") == 0) {
             if (&dr_pipe_no_swap) dr_pipe_no_swap = !n;
+        } else if (strcmp(tok, "twobuf") == 0) {
+            if (&dr_pipe_two_buffers) dr_pipe_two_buffers = n;
         } else if (strcmp(tok, "convhelp") == 0) {
             if (&dr_pipe_no_shared) dr_pipe_no_shared = !n;
         } else if (strcmp(tok, "convhash") == 0) {
