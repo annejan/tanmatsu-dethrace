@@ -867,8 +867,52 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    20.47 cockpit (v0.2.0: 22.55, 20.30); swap=0 21.40 and 21.39, 20.40 and
    20.39; starthelp=0 22.80, 20.46. Waits 9.8 ms (end 7.1: the swap's wait
    for the triangles), core 1 busy 35.5 ms with the conversion.
+48. The triangle wait moved from the swap to FunkThoseTronics() (2c2585a).
+   The PC trap build without any wait found what the swap's wait was
+   for: FunkThoseTronics() plays the next frame of each animated (flic)
+   texture into its pixels (DoDeltaX, DoRunLengthX under
+   PlayNextFlicFrame2: 5 exact faults in 600 frames), while triangles
+   still queued read them. A hash of every registered texture and table
+   missed it: those textures are not in BRender's registry. PC: threaded
+   chain 22edbbfe twice, trap 0 exact. Badge, chain 98f89783: 22.57 and
+   22.61 outside, 20.84 and 20.90 cockpit; funkwait=0 (the wait at the
+   swap) 22.85 and 22.84, 20.47 and 20.47. Core 1 busy 37.3 against 35.5
+   ms: the game core helps draw less.
+49. The conversion in halves (1bac2cf): a pick job, then two shared call
+   jobs that the game core may run while it waits (help_one()).
+   convhash=1, a chain of every converted RGB565 picture: c377a261 with
+   and without (convhelp=0). 22.74 and 22.75 outside, 20.96 and 20.96
+   cockpit; convhelp=0 22.54 and 22.57, 20.82 and 20.86. Core 1 saves 0.7
+   ms, not the 2.5 of half the conversion: PSRAM-bound.
+50. Two back buffers, twobuf=1 (dc7f296): after a deferred swap the next
+   frame draws into a second buffer while core 1 converts the first.
+   The bench chain broke (73b7cbc2, 13ab547e) but the converted pictures'
+   chain was c377a261: the bench job hashed gBack_screen's new pixels.
+   Slower (22.39 to 22.43): the 2D syncs now waited for the conversion
+   (sync 0.5 to 3.4 ms).
+51. twobuf: a 2D write into the new buffer waits only for jobs queued
+   since the flip that may touch it; the bench job hashes a copy of the
+   swapped pixelmap (c6eb127). Chain 98f89783, pictures c377a261. The
+   game core's waits 9.5 to 6.0 ms, but 22.79 and 22.80 outside (default
+   22.68, 22.69), 20.75 and 20.74 cockpit (default 20.89, 20.89): core 1
+   is busy 38.7 ms, and no longer gets the game core's half conversion.
+   Kept, off by default. Profile of both cores (debug, twobuf=1): the
+   worker's own work is triangles (dr_zpt_*), the fog (dr_depth_rows,
+   about 3 ms a frame), the conversion (about 2 ms); its samples "in"
+   vPortClearInterruptMaskFromISR are the sampler preempting it (build
+   29). Both cores are about 88% busy: more frames now need less work.
 
 ## Lessons for the skill
+- An animated texture changes in place: dethrace's FunkThoseTronics()
+  decodes the next flic frame into the texture's own pixels every frame,
+  and those textures are not in BRender's registry, so a check that
+  hashes registered textures does not see it. A trap that write-protects
+  what queued jobs read found it at once. Source: NOTES build 48
+  (2c2585a). Badge: yes. Belongs: diagnostics.md (two cores).
+- A second core helps little with a PSRAM-bound pass: splitting
+  dethrace's 8-bit to RGB565 conversion between the cores saved 0.7 of
+  2.5 ms. Source: NOTES build 49 (1bac2cf). Badge: yes. Belongs:
+  display.md.
 - A job that runs later than before reads its pointers later: after
   dethrace's swap stopped waiting, the fog pass read gRender_screen after
   RenderAFrame() had put it back, which only showed in frames with the
