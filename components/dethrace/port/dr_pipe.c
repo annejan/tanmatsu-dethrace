@@ -2209,7 +2209,9 @@ static void twod_rect_ref(void* ctx, long dc, long dz) {
     (void)dz;
     twod_br_job j = *(twod_br_job*)ctx;
     j.d.pixels    = (char*)j.d.pixels + dc;
-    j.s.pixels    = (char*)j.s.pixels + dc;
+    if (in_back(j.s.pixels)) {
+        j.s.pixels = (char*)j.s.pixels + dc;
+    }
     twod_rect_draw(&j);
 }
 static void twod_line_ref(void* ctx, long dc, long dz) {
@@ -2220,19 +2222,48 @@ static void twod_line_ref(void* ctx, long dc, long dz) {
 }
 #endif
 
+// A copy from the back buffer reads it in its turn; from elsewhere (the
+// pratcam, the instruments, the sky) it reads a copy of the source rows it
+// can read, made here: the game may change the source after. The copy is
+// the source's rows y0 to y1 - 1 (after the origin; BRender's clip,
+// PixelmapRectangleClipTwo(), reads no others), and the job's source
+// pixelmap starts at row y0: base_y 0, height y1 - y0, origin_y less y0.
+unsigned long dr_pipe_twod_rect_copied;  // the latter: the bench
 int dr_pipe_twod_rectcopy(br_pixelmap* dst, br_int_32 dx, br_int_32 dy, br_pixelmap* src, br_int_32 sx, br_int_32 sy,
                           br_int_32 w, br_int_32 h) {
-    twod_br_job* j = in_back(src->pixels) ? dr_pipe_twod_data(dst->pixels, sizeof(*j)) : NULL;
+    size_t  copy = 0;
+    int32_t y0 = 0, y1 = 0;
+    if (!in_back(src->pixels)) {
+        y0 = sy + src->origin_y;
+        y1 = y0 + h;
+        y0 = y0 < 0 ? 0 : y0;
+        y1 = y1 > src->height ? src->height : y1;
+        copy = y1 > y0 ? (size_t)src->row_bytes * (size_t)(y1 - y0) : 0;
+        if (copy == 0 || src->type != BR_PMT_INDEX_8 || src->row_bytes <= 0 || src->pixels == NULL ||
+            copy > DR_PIPE_DATA - sizeof(twod_br_job)) {
+            dr_pipe_twod_sync(dst->pixels);
+            return 0;
+        }
+    }
+    twod_br_job* j = dr_pipe_twod_data(dst->pixels, (unsigned)(sizeof(*j) + copy));
     if (j == NULL) {
         dr_pipe_twod_sync(dst->pixels);
         return 0;
     }
     *j = (twod_br_job){*dst, *src, dx, dy, sx, sy, w, h, 0};
+    if (copy != 0) {
+        memcpy(j + 1, (const uint8_t*)src->pixels + (size_t)src->row_bytes * ((size_t)src->base_y + y0), copy);
+        j->s.pixels   = j + 1;
+        j->s.base_y   = 0;
+        j->s.height   = (br_uint_16)(y1 - y0);
+        j->s.origin_y = (br_int_16)(src->origin_y - y0);
+        dr_pipe_twod_rect_copied++;
+    }
 #ifdef DR_DEFER_CHECK
     twod_br_job r = *j;
     dr_pipe_defer_ref("rect", twod_rect_ref, &r, gBack_screen, gDepth_buffer);
 #endif
-    dr_pipe_queue(twod_rect_draw, sizeof(*j));
+    dr_pipe_queue(twod_rect_draw, (unsigned)(sizeof(*j) + copy));
     return 1;
 }
 
