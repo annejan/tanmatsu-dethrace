@@ -224,6 +224,55 @@ static void convert_in_turn(void* a, void* b) {
     xSemaphoreGive(convert_done);
 }
 
+// The conversion in turn in three jobs: one takes a free picture, then two
+// convert half the rows each. The halves are shared calls
+// (dr_pipe_defer_shared()): while the worker converts the top half, the game
+// core, waiting at the next frame's start, may convert the bottom half.
+// Whichever finishes second offers the picture and gives convert_done.
+// Bench option convhelp=0: the worker converts both. convhash=1: a chain of
+// hashes of every picture converted, to compare the two (port/dr_bench.c).
+static uint16_t*  turn_pic;
+static int64_t    turn_t1;
+static atomic_int turn_halves;
+int               dr_platform_pic_hash;
+unsigned int      dr_platform_pic_chain;
+static void       convert_pick(void* a, void* b) {
+    (void)a, (void)b;
+    const int64_t t0  = esp_timer_get_time();
+    uint16_t*     pic = free_picture();
+    while (pic == NULL) {
+        vTaskDelay(1);
+        pic = free_picture();
+    }
+    turn_pic = pic;
+    turn_t1  = esp_timer_get_time();
+    stats.c1_wait_us += (uint64_t)(turn_t1 - t0);
+    atomic_store(&turn_halves, 0);
+}
+static void convert_half(void* a, void* b) {
+    (void)b;
+    const frame_t* src = &convert_frame;
+    const int      w   = src->width < pic_w ? src->width : pic_w;
+    const int      h   = src->height < pic_h ? src->height : pic_h;
+    const int      y0  = a != NULL ? h / 2 : 0;
+    const int      y1  = a != NULL ? h : h / 2;
+    dr_present_convert(turn_pic + (size_t)y0 * pic_w, pic_w, src->pixels + (size_t)y0 * src->row_bytes,
+                       src->row_bytes, w, y1 - y0, lut);
+    if (atomic_fetch_add(&turn_halves, 1) == 1) {
+        if (dr_platform_pic_hash) {
+            uint32_t       hash = dr_platform_pic_chain ^ 2166136261u;
+            const uint8_t* p    = (const uint8_t*)turn_pic;
+            for (size_t i = 0; i < (size_t)pic_w * h * 2; i++) {
+                hash = (hash ^ p[i]) * 16777619u;
+            }
+            dr_platform_pic_chain = hash;
+        }
+        tpk_display_present_async(turn_pic);
+        stats.c1_convert_us += (uint64_t)(esp_timer_get_time() - turn_t1);
+        xSemaphoreGive(convert_done);
+    }
+}
+
 static bool convert_task_ready(void) {
     if (convert_task != NULL) {
         return true;
@@ -273,7 +322,11 @@ static void platform_swap(br_pixelmap* back_buffer) {
         convert_frame = frame_of(back_buffer);
         dr_present_deferred(back_buffer->pixels, back_buffer->row_bytes, back_buffer->height);
         stats.deferred++;
-        if (!(dr_pipe_defer_call && dr_pipe_defer_call(convert_in_turn, NULL, NULL))) {
+        if (dr_pipe_defer_shared && dr_pipe_defer_call(convert_pick, NULL, NULL)) {
+            // Once the pick is queued, the halves are too (the pipe is ready).
+            dr_pipe_defer_shared(convert_half, NULL, NULL);
+            dr_pipe_defer_shared(convert_half, (void*)1, NULL);
+        } else if (!(dr_pipe_defer_call && dr_pipe_defer_call(convert_in_turn, NULL, NULL))) {
             DR_PIPE_SYNC  // in a deferred swap that could not queue: the picture first
             xTaskNotifyGive(convert_task);
         }

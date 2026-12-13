@@ -243,6 +243,7 @@ typedef struct {
     brp_block*  block;
     dr_call_fn* call;  // instead of a triangle: call(arg[0..3]) (queue_call())
     void*       arg[4];
+    int32_t     shared;  // a call that the game task may run too: see help_one()
 #ifdef DR_JOB_FULL
     brp_vertex  v[3];
     dr_state    state;
@@ -662,6 +663,7 @@ __attribute__((unused)) static void worker_step(unsigned k) {
 #define HELP_LOOK 24
 #endif
 unsigned long dr_pipe_helped;
+unsigned long dr_pipe_shared_by_game;  // shared calls the game task ran
 static dr_state help_state;
 static int      help_saved;
 extern int dr_pipe_no_fill, dr_pipe_no_help, dr_pipe_no_lazy, dr_pipe_no_bands, dr_pipe_no_twod;  // bench switches, below
@@ -675,7 +677,32 @@ __attribute__((unused)) static int help_one(void) {
     for (unsigned j = w + 1; (int)(h - j) > 0 && n < HELP_LOOK; j++, n++) {
         dr_job* c = &jobs[j % DR_PIPE_JOBS];
         if (c->call != NULL) {
-            return 0;  // calls touch everything: nothing after one
+            // Calls touch everything: nothing after one. A shared call
+            // (dr_pipe_defer_shared()) the game task runs once every job
+            // before it is drawn, but for shared calls: the halves of the
+            // conversion, which read the same picture and write their own
+            // rows.
+            if (!c->shared || atomic_load(&ST(c)) != JOB_QUEUED) {
+                return 0;
+            }
+            for (unsigned i = t; i != j; i++) {
+                const dr_job* p = &jobs[i % DR_PIPE_JOBS];
+                if (atomic_load(&ST(p)) != JOB_DONE && !(p->call != NULL && p->shared)) {
+                    return 0;
+                }
+            }
+            atomic_store(&game_job, j + 1);  // the second core waits for it before a later job
+            int expect = JOB_QUEUED;
+            if (!atomic_compare_exchange_strong(&ST(c), &expect, JOB_GAME)) {
+                atomic_store(&game_job, 0);
+                return 0;
+            }
+            c->call(c->arg[0], c->arg[1], c->arg[2], c->arg[3]);
+            atomic_store(&ST(c), JOB_DONE);
+            atomic_store(&game_job, 0);
+            advance_tail();
+            dr_pipe_shared_by_game++;
+            return 1;
         }
         if (atomic_load(&ST(c)) != JOB_QUEUED) {
             continue;
@@ -1884,6 +1911,7 @@ void dr_pipe_lazy(int on) {
 // The second core calls fn after the jobs queued so far, and the game task
 // goes on. Returns 0, and the caller calls fn itself, without the second
 // core. queue_call() and depth_fill() say when it may be used.
+static int next_shared;  // dr_pipe_defer_shared(): the call push_call() queues is shared
 static int push_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
 #ifndef DR_PIPE_CHECK
     if (ready <= 0) {
@@ -1902,6 +1930,7 @@ static int push_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
     job->arg[1] = b;
     job->arg[2] = c;
     job->arg[3] = d;
+    job->shared = next_shared;
     atomic_store(&ST(job), JOB_QUEUED);
     dr_pipe_calls++;
     atomic_store(&head, h + 1);
@@ -2426,6 +2455,13 @@ int dr_pipe_swap_deferred(void) {
 }
 int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) {
     return swap_open && push_call(defer_job, (void*)fn, a, b, NULL);
+}
+int dr_pipe_no_shared;  // bench option convhelp=0: shared calls are plain calls
+int dr_pipe_defer_shared(void (*fn)(void* a, void* b), void* a, void* b) {
+    next_shared  = !dr_pipe_no_shared;
+    const int ok = dr_pipe_defer_call(fn, a, b);
+    next_shared  = 0;
+    return ok;
 }
 void __real_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src);
 void __wrap_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src) {

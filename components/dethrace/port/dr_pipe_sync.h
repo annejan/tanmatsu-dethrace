@@ -63,6 +63,10 @@ void  dr_pipe_twod_sync(const void* dst_pixels) __attribute__((weak));
 // dr_pipe_sync() and fn at once.
 int dr_pipe_swap_deferred(void) __attribute__((weak));
 int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) __attribute__((weak));
+// The same, as a shared call: the game task may run it while it waits, once
+// every job before it is done but for other shared calls (port/dr_pipe.c,
+// help_one()). For calls that may run at the same time as each other.
+int dr_pipe_defer_shared(void (*fn)(void* a, void* b), void* a, void* b) __attribute__((weak));
 
 #define DR_TWOD_SYNC(pixels)              \
     if (dr_pipe_twod_sync) {              \

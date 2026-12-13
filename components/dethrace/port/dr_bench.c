@@ -54,6 +54,10 @@ extern int dr_pipe_no_twod __attribute__((weak));
 extern int dr_pipe_no_swap __attribute__((weak));
 extern int dr_pipe_no_start_help __attribute__((weak));
 extern int dr_pipe_swap_waits __attribute__((weak));
+extern int dr_pipe_no_shared __attribute__((weak));
+extern int dr_platform_pic_hash __attribute__((weak));
+extern unsigned int dr_platform_pic_chain __attribute__((weak));
+extern unsigned long dr_pipe_shared_by_game __attribute__((weak));
 extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
 // Option inactive (port/dr_peds.c; declared in port/dr_peds.h).
@@ -297,6 +301,10 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_twod) dr_pipe_no_twod = !n;
         } else if (strcmp(tok, "swap") == 0) {
             if (&dr_pipe_no_swap) dr_pipe_no_swap = !n;
+        } else if (strcmp(tok, "convhelp") == 0) {
+            if (&dr_pipe_no_shared) dr_pipe_no_shared = !n;
+        } else if (strcmp(tok, "convhash") == 0) {
+            if (&dr_platform_pic_hash) dr_platform_pic_hash = n;
         } else if (strcmp(tok, "funkwait") == 0) {
             if (&dr_pipe_swap_waits) dr_pipe_swap_waits = !n;
         } else if (strcmp(tok, "starthelp") == 0) {
@@ -691,6 +699,15 @@ static void report(int done, const char* ended_early) {
              busy / m / 1000, piped / m, helped / m, banded / m, sessions / m, (unsigned)B.sound_starts, (unsigned)B.sound_untracked,
              (unsigned)B.s3_rands, (unsigned)B.chain, hashed, (unsigned)B.spins, status);
     blog("%s", line);
+    // The conversion's halves (port/dr_platform.c): how many the game core
+    // converted, and with convhash=1 the chain of every picture.
+    char conv[160] = "";
+    if (&dr_pipe_shared_by_game) {
+        snprintf(conv, sizeof(conv), "bench conversion: %lu halves by the game core; picture chain %08x%s",
+                 dr_pipe_shared_by_game, &dr_platform_pic_chain ? (unsigned)dr_platform_pic_chain : 0u,
+                 &dr_platform_pic_hash && dr_platform_pic_hash ? "" : " (convhash=0: not hashed)");
+        blog("%s", conv);
+    }
     for (int d = 0; d < B.dumps; d++) {
         if (B.dumped[d] != NULL) {
             char name[32];
@@ -706,6 +723,9 @@ static void report(int done, const char* ended_early) {
     FILE* f = open_out("bench.txt", "a");
     if (f != NULL) {
         fprintf(f, "%s\n", line);
+        if (conv[0] != '\0') {
+            fprintf(f, "%s\n", conv);
+        }
         fclose(f);
     }
     if (B.csv) {
