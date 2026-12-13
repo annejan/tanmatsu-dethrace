@@ -428,10 +428,11 @@ target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
 # done, and the render calls mark where triangles may be queued.
 # RenderAFrame, BrPixelmapRectangleFill and BrPixelmapFill: the frame's
 # depth clears are queued too. BrPixelmapDoubleBuffer: the swap waits for the
-# frame's 2D jobs (port/dr_twod.h).
+# frame's 2D jobs (port/dr_twod.h). FunkThoseTronics: waits for the
+# triangles before it writes the animated textures.
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender
         RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer BrDevPaletteSetOld
-        BrDevPaletteSetEntryOld)
+        BrDevPaletteSetEntryOld FunkThoseTronics)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 

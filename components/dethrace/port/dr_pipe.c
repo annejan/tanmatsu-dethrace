@@ -2319,10 +2319,16 @@ __attribute__((weak)) void __wrap_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1,
 // swap=0 (dr_pipe_no_swap): the wait as before.
 int        dr_pipe_no_swap;
 int        dr_pipe_no_start_help;  // bench option starthelp=0
+int        dr_pipe_swap_waits;     // bench option funkwait=0: the triangle wait at the swap
 static int swap_open;    // inside a 2D frame's swap
 // The triangles read textures, materials and shade tables when they are
 // drawn, which the game logic after the swap may change (a far object
-// differed on the PC with 512 jobs, build 46): the swap waits for them, in
+// differed on the PC with 512 jobs, build 46): FunkThoseTronics() plays the
+// next frame of each animated (flic) texture into its pixels. The PC trap
+// build without this wait found only that (DoDeltaX and DoRunLengthX under
+// PlayNextFlicFrame2, 5 exact faults in 600 frames). So the game logic
+// before it (input, physics, opponents, cameras) runs while core 1 draws
+// the triangles, and FunkThoseTronics() waits for them first, in
 // a wait that helps draw them. What runs on into the game logic (the 2D
 // jobs, the fog, the bench's hash, the conversion) took copies of its
 // inputs.
@@ -2401,6 +2407,11 @@ static void wait_triangles(void) {
         dr_pipe_wait_us += now_us() - start;
     }
 }
+void __real_FunkThoseTronics(void);
+void __wrap_FunkThoseTronics(void) {
+    wait_triangles();
+    __real_FunkThoseTronics();
+}
 static int frame_swaps;  // deferred swaps in this frame
 // The PC (no port/dr_present.c): at the next frame's start, where the badge
 // waits for the conversion, the pipe waits for the jobs, and then the PC
@@ -2419,7 +2430,9 @@ int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) {
 void __real_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src);
 void __wrap_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src) {
     if (twod_frame && ready > 0 && !dr_pipe_no_swap) {
-        wait_triangles();
+        if (dr_pipe_swap_waits) {
+            wait_triangles();
+        }
         swap_open = 1;
         __real_BrPixelmapDoubleBuffer(dst, src);
         swap_open = 0;
