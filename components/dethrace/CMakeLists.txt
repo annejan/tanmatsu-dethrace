@@ -188,6 +188,9 @@ list(APPEND dr_common ${GEN}/src/DETHRACE/common/graphics.c)
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     configure_file(${CMAKE_CURRENT_LIST_DIR}/port/dr_cosine.h ${GEN}/src/DETHRACE/common/dr_cosine.h COPYONLY)
 endif()
+# The patched displays.c: DimRectangle() as a job (port/dr_twod.h).
+list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/displays.c)
+list(APPEND dr_common ${GEN}/src/DETHRACE/common/displays.c)
 # The patched pedestrn.c and dr_types.h: port/dr_peds.h (from the port
 # folder, an include folder of the component).
 list(REMOVE_ITEM dr_common ${D}/src/DETHRACE/common/pedestrn.c)
@@ -255,6 +258,20 @@ set(engine_srcs
     ${br_fmt} ${br_fw} ${br_host} ${br_math} ${br_nulldev} ${br_pixelmap} ${br_std} ${br_v1db}
     ${br_softrend} ${br_pentprim} ${br_vfb} ${br_x86emu}
     ${dr_common} ${dr_pcall} ${dr_main} ${dr_s3} ${dr_smackw32} ${dr_smacker} ${dr_inih} ${dr_harness})
+
+# Every patched source must be built in place of its original: a patch the
+# build leaves out still passes on the PC, whose tree has every patch
+# (tools/host/apply_patches.cmake). displays.c was left out once (build 42).
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    get_property(patched GLOBAL PROPERTY DR_PATCHED_FILES)
+    foreach(rel ${patched})
+        if(rel MATCHES "\\.c$")
+            if(NOT "${GEN}/${rel}" IN_LIST engine_srcs OR "${D}/${rel}" IN_LIST engine_srcs)
+                message(FATAL_ERROR "${rel} is patched (patches.cmake), but the build uses the original: change its source list")
+            endif()
+        endif()
+    endforeach()
+endif()
 
 idf_component_register(
     SRCS ${engine_srcs} ${port_srcs}
