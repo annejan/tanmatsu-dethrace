@@ -2216,9 +2216,40 @@ int dr_pipe_twod_ref(const void* pixels) {
 
 // After a deferred swap (below) the last frame's jobs may still be queued
 // outside a frame: every 2D write waits for them, in a frame or not.
+// After a flip (twobuf=1, below) the jobs before flip_mark draw into or
+// read the other buffer, the depth buffer or textures. A write into the new
+// back buffer waits only if a job queued since may touch it: a triangle into
+// it, or a call but the depth fills.
+static int      flip_active;  // this frame started in the other back buffer
+static unsigned flip_mark;    // head then
+static void     depth_clear_job(void* a, void* b, void* c, void* d);
+static void     depth_fill_job(void* a, void* b, void* c, void* d);
+static int      flip_in_new(const void* p);
+static int      flip_conflict(void) {
+    const unsigned h = atomic_load(&head);
+    for (unsigned i = flip_mark; i != h; i++) {
+        const dr_job* j = &jobs[i % DR_PIPE_JOBS];
+        if (atomic_load(&ST(j)) == JOB_DONE) {
+            continue;
+        }
+        if (j->call == NULL) {
+            if (flip_in_new(j->cbase)) {
+                return 1;
+            }
+        } else if (!((j->call == depth_clear_job || j->call == depth_fill_job) &&
+                     !flip_in_new(((const br_pixelmap*)j->arg[0])->pixels))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+unsigned long dr_pipe_flip_syncs_skipped;
 void dr_pipe_twod_sync(const void* dst_pixels) {
-    (void)dst_pixels;
     if (ready > 0) {
+        if (flip_active && flip_in_new(dst_pixels) && !flip_conflict()) {
+            dr_pipe_flip_syncs_skipped++;
+            return;
+        }
         dr_pipe_sync();
     }
 }
@@ -2550,6 +2581,10 @@ static int flip_back_buffer(void) {
     flip_subs(old, now);
     return 1;
 }
+static int flip_in_new(const void* p) {
+    const uint8_t* b = gBack_screen != NULL ? gBack_screen->pixels : NULL;
+    return b != NULL && (const uint8_t*)p >= b && (const uint8_t*)p < b + flip_size;
+}
 void dr_pipe_back_free(br_pixelmap* pm) {
     if (pm != NULL && pm == flip_owner) {
         flush();
@@ -2580,6 +2615,8 @@ void __wrap_RenderAFrame(int pDepth_mask_on) {
     if (frame_swaps != 0 && !dr_pipe_no_start_help && !flipped) {
         flush();
     }
+    flip_active = flipped;
+    flip_mark   = atomic_load(&head);
     if (flipped) {
         dr_present_frame_flipped();
     } else if (dr_present_frame) {
@@ -2594,6 +2631,7 @@ void __wrap_RenderAFrame(int pDepth_mask_on) {
     twod_frame  = ready > 0 && !dr_pipe_no_twod && !gMap_mode && !gAction_replay_mode;
     frame_swaps = 0;
     __real_RenderAFrame(pDepth_mask_on);
+    flip_active = 0;
     twod_frame = 0;
     in_frame = 0;
     if (dr_present_frame) {

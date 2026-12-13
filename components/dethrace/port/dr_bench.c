@@ -547,10 +547,18 @@ void dr_pipe_frame_start(void) {
 }
 #endif
 
+// The job's copy of the swapped pixelmap: with two back buffers
+// (twobuf=1) gBack_screen's pixels change before the job runs. At most two
+// jobs are queued at a time (each swap waits for the last conversion, which
+// comes after the last frame's job).
+static br_pixelmap swapped_pm[4];
+
 static void bench_swap(br_pixelmap* pm) {
+    br_pixelmap* copy = &swapped_pm[B.frame & 3];
+    *copy             = *pm;
     if (B.in_frames && pm->pixels != NULL && dr_pipe_swap_deferred && dr_pipe_swap_deferred() &&
 #ifndef DR_SWAP_NEG
-        dr_pipe_defer_call(bench_picture_job, pm, (void*)(intptr_t)B.frame)) {
+        dr_pipe_defer_call(bench_picture_job, copy, (void*)(intptr_t)B.frame)) {
 #else
         // Negative control (tools/pipe_trap.py): the picture read at once,
         // while the frame's jobs are queued.
