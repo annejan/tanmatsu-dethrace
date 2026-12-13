@@ -838,8 +838,45 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    0.1) against 11.7 (full 6.4, end 5.3). PC wait sites: the sync is
    DoPratcam's BrPixelmapRectangleCopy (its source is not the back
    buffer), then DoInstruments and ExternalSky.
+44. A 2D rectangle copy from any source up to 16 KB as a job, with a copy
+   of the source rows BRender's clip reads (a3b1fb3). PC: the pratcam's
+   669 waits gone; chain, defer check, trap clean. Badge, A B A B against
+   43: 22.28 and 22.25 against 22.24 and 22.20 fps outside, 20.67 and
+   20.62 against 20.56 and 20.50 cockpit; chain 98f89783. The sync wait
+   went (3.6 to 0.4 ms), the full-ring wait grew (8.3 to 11.3): core 1
+   sets the pace inside the frame.
+45. The swap of a 2D frame as jobs (305fa19): no wait at the swap; the
+   conversion (in the drawing worker, in turn) and the bench's flip, hash
+   and dump are call jobs; palette changes and 2D syncs wait for pending
+   jobs. PC: chain 22edbbfe with swap on and off, trap 0 exact (it found
+   the palette change), DR_SWAP_NEG 330 exact faults. Badge: chain
+   98f89783, but 22.05 against 22.21 with swap=0: core 1 had finished by
+   the swap anyway (end wait 0.2 ms), so nothing to overlap with 64 jobs.
+46. 512 jobs, 64 KB data ring: the game's pipe waits fell from 11.9 to
+   2.4 ms, but 21.98 fps and wrong pictures (different chain each run,
+   frame 430: the fog at the horizon). Two inputs read too late: the fog
+   pass read gRender_screen after RenderAFrame() put its pixels back (the
+   wobble); triangles drawn after the swap read state the game logic had
+   changed (a far object; PC threaded runs, 512 jobs).
+47. The fog pass with copies of its inputs (port/dr_depth.h), the swap
+   waits for the triangles (not for the 2D jobs, the fog, the hash or the
+   conversion), the frame's start waits in a wait that helps draw
+   (f64a923). PC: threaded chain 22edbbfe three times; defer check 0
+   differ (fog included), DR_FOG_NEG 333 of 431 differ. Badge, release,
+   chain 98f89783 in all five: 22.85 and 22.79 fps outside, 20.52 and
+   20.47 cockpit (v0.2.0: 22.55, 20.30); swap=0 21.40 and 21.39, 20.40 and
+   20.39; starthelp=0 22.80, 20.46. Waits 9.8 ms (end 7.1: the swap's wait
+   for the triangles), core 1 busy 35.5 ms with the conversion.
 
 ## Lessons for the skill
+- A job that runs later than before reads its pointers later: after
+  dethrace's swap stopped waiting, the fog pass read gRender_screen after
+  RenderAFrame() had put it back, which only showed in frames with the
+  screen wobble (a crash). Give a job copies of every pixelmap struct and
+  setting it reads, and check on the PC in a build where jobs run as late
+  as possible (the trap build's worker draws only in a wait). Source:
+  port/dr_depth.h (f64a923), NOTES builds 46 and 47. Badge: yes. Belongs:
+  delegation.md or diagnostics.md (two cores).
 - A patch that the badge build leaves out still passes every PC check
   when the PC tree applies all patches: dethrace's patched displays.c was
   made but upstream's was compiled, and only the badge's own picture chain

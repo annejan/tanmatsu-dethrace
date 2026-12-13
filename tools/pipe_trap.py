@@ -349,6 +349,10 @@ rep('''        dr_pipe_wait_us += now_us() - start;
 #endif
 }''')
 
+# The swap's wait for the triangles: a whole flush (the worker draws only
+# in a flush).
+rep('''        wait_for(last_tri);''', '''        flush();''')
+
 # A full queue: a whole flush.
 rep('''    if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {
         const int64_t start = now_us();''', '''    if (h - atomic_load_explicit(&tail, memory_order_acquire) >= DR_PIPE_JOBS) {

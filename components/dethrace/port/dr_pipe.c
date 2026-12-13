@@ -2326,7 +2326,75 @@ static int swap_open;    // inside a 2D frame's swap
 // a wait that helps draw them. What runs on into the game logic (the 2D
 // jobs, the fog, the bench's hash, the conversion) took copies of its
 // inputs.
+#ifdef DR_TEX_CHECK
+// Host test: the swap does not wait for the triangles. If triangles are
+// queued at a deferred swap, a hash of every registered texture and shade
+// table; at the next frame's start, before its wait, again: "texture
+// check: <name> changed" names those the game logic wrote meanwhile, which
+// a queued triangle may read. At exit: the counts.
+br_uint_32 BrMapEnum(char* pattern, br_uint_32 (*callback)(br_pixelmap*, void*), void* arg);
+br_uint_32 BrTableEnum(char* pattern, br_uint_32 (*callback)(br_pixelmap*, void*), void* arg);
+static struct {
+    br_pixelmap* pm;
+    const void*  pixels;
+    uint32_t     h;
+} tc[8192];
+static int           tc_n, tc_open;
+static unsigned long tc_swaps, tc_changed, tc_reports;
+static uint32_t      tc_hash(const br_pixelmap* pm) {
+    uint32_t       h = 2166136261u;
+    const uint8_t* p = pm->pixels;
+    const size_t   n = pm->row_bytes > 0 ? (size_t)pm->row_bytes * ((size_t)pm->base_y + pm->height) : 0;
+    for (size_t i = 0; i < n; i++) {
+        h = (h ^ p[i]) * 16777619u;
+    }
+    return h;
+}
+static br_uint_32 tc_add(br_pixelmap* pm, void* arg) {
+    (void)arg;
+    if (pm->pixels != NULL && tc_n < (int)(sizeof(tc) / sizeof(tc[0]))) {
+        tc[tc_n].pm     = pm;
+        tc[tc_n].pixels = pm->pixels;
+        tc[tc_n++].h    = tc_hash(pm);
+    }
+    return 0;
+}
+static void tc_report(void) {
+    fprintf(stderr, "texture check: %lu deferred swaps with triangles queued, %lu textures or tables changed before the next frame\n",
+            tc_swaps, tc_changed);
+}
+static void tc_snapshot(void) {
+    if (tc_swaps++ == 0) {
+        atexit(tc_report);
+    }
+    tc_n = 0;
+    BrMapEnum(NULL, tc_add, NULL);
+    BrTableEnum(NULL, tc_add, NULL);
+    tc_open = 1;
+}
+static void tc_compare(void) {
+    if (!tc_open) {
+        return;
+    }
+    tc_open = 0;
+    for (int i = 0; i < tc_n; i++) {
+        if (tc[i].pm->pixels != tc[i].pixels || tc_hash(tc[i].pm) != tc[i].h) {
+            tc_changed++;
+            if (tc_reports++ < 40) {
+                fprintf(stderr, "texture check: %s changed%s\n", tc[i].pm->identifier ? tc[i].pm->identifier : "(no name)",
+                        tc[i].pm->pixels != tc[i].pixels ? " (its pixels moved)" : "");
+            }
+        }
+    }
+}
+#endif
 static void wait_triangles(void) {
+#ifdef DR_TEX_CHECK
+    if ((int)(last_tri - atomic_load(&tail)) > 0) {
+        tc_snapshot();
+    }
+    return;
+#endif
     if ((int)(last_tri - atomic_load(&tail)) > 0) {
         const int64_t start = now_us();
         wait_for(last_tri);
@@ -2381,6 +2449,9 @@ void __wrap_RenderAFrame(int pDepth_mask_on) {
     // After a deferred swap: the last frame's jobs first, in a wait that
     // helps draw them (bands), rather than asleep in the conversion's wait
     // (the conversion is the last of them). The PC: as the badge's wait.
+#ifdef DR_TEX_CHECK
+    tc_compare();
+#endif
     if (frame_swaps != 0 && !dr_pipe_no_start_help) {
         flush();
     }
@@ -2584,8 +2655,8 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
     info->mode = MODE_PIPE;
     dr_pipe_piped++;
     atomic_store(&ST(job), JOB_QUEUED);
-    atomic_store(&head, h + 1);
     last_tri = h + 1;
+    atomic_store(&head, h + 1);
     if (atomic_load(&sleeping)) {
         wake_worker();
     }
