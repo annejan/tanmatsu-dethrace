@@ -52,6 +52,7 @@ extern int dr_pipe_no_lazy __attribute__((weak));
 extern int dr_pipe_no_bands __attribute__((weak));
 extern int dr_pipe_no_twod __attribute__((weak));
 extern int dr_pipe_no_swap __attribute__((weak));
+extern int dr_pipe_no_start_help __attribute__((weak));
 extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
 // Option inactive (port/dr_peds.c; declared in port/dr_peds.h).
@@ -295,6 +296,8 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_twod) dr_pipe_no_twod = !n;
         } else if (strcmp(tok, "swap") == 0) {
             if (&dr_pipe_no_swap) dr_pipe_no_swap = !n;
+        } else if (strcmp(tok, "starthelp") == 0) {
+            if (&dr_pipe_no_start_help) dr_pipe_no_start_help = !n;
         } else if (strcmp(tok, "bands") == 0) {
             if (&dr_pipe_no_bands) dr_pipe_no_bands = n == 0 ? 1 : n == 2 ? 2 : 0;  // see port/dr_pipe.c
         } else if (strcmp(tok, "defer") == 0) {

@@ -76,3 +76,69 @@ void DoDepthByShadeTable(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer
                       0, 0);
     }
 }
+
+// The fog or darkness pass as a job for the second core (port/dr_pipe.c,
+// __wrap_DepthEffect()): the same choice as upstream's DepthEffect(), made
+// now, with copies of the two pixelmaps, the table and the numbers. Since
+// the swap no longer waits (build 45), a job may run after RenderAFrame()
+// has put gRender_screen->pixels back (the screen wobble shifts it) and
+// the game has gone on: a pointer read then drew the fog at the wrong
+// place (bench, build 46, frame 430). Returns 0 if no job could be queued:
+// then the pipe waits and calls DepthEffect().
+#include "dr_pipe_sync.h"
+
+typedef struct {
+    br_pixelmap  r, d;
+    br_pixelmap* table;
+    int          power, start, end;
+} dr_fog_job;
+
+static void dr_fog_draw(void* data) {
+    dr_fog_job* j = data;
+    DoDepthByShadeTable(&j->r, &j->d, j->table, j->power, j->start, j->end);
+}
+
+static void dr_fog_ref(void* ctx, long dc, long dz) {
+    dr_fog_job j = *(dr_fog_job*)ctx;
+    j.r.pixels   = (char*)j.r.pixels + dc;
+    j.d.pixels   = (char*)j.d.pixels + dz;
+    dr_fog_draw(&j);
+}
+
+int dr_fog_queue(br_pixelmap* pRender_buffer, br_pixelmap* pDepth_buffer) {
+#ifdef DETHRACE_3DFX_PATCH
+    if (gMaterial_fogging) {
+        return 1;  // upstream draws nothing
+    }
+#endif
+    const int darkness = gProgram_state.current_depth_effect.type == eDepth_effect_darkness;
+    if (!darkness && gProgram_state.current_depth_effect.type != eDepth_effect_fog) {
+        return 1;
+    }
+    dr_fog_job* j = dr_pipe_data ? dr_pipe_data(sizeof(*j)) : NULL;
+    if (j == NULL) {
+        return 0;
+    }
+    *j = (dr_fog_job){*pRender_buffer,
+                      *pDepth_buffer,
+                      darkness ? gDepth_shade_table : gFog_shade_table,
+                      darkness ? gDepth_shade_table_power : gFog_shade_table_power,
+                      gProgram_state.current_depth_effect.start,
+                      gProgram_state.current_depth_effect.end};
+#ifndef DR_FOG_NEG
+    if (dr_pipe_defer_ref) {
+        dr_fog_job r = *j;
+        dr_pipe_defer_ref("fog", dr_fog_ref, &r, pRender_buffer, pDepth_buffer);
+    }
+#endif
+#ifdef DR_FOG_NEG
+    j->r.pixels = pRender_buffer->pixels == NULL ? NULL : (char*)pRender_buffer->pixels + 1;  // negative control: one pixel off
+    if (dr_pipe_defer_ref) {
+        dr_fog_job r = *j;
+        r.r.pixels   = pRender_buffer->pixels;
+        dr_pipe_defer_ref("fog", dr_fog_ref, &r, pRender_buffer, pDepth_buffer);
+    }
+#endif
+    dr_pipe_queue(dr_fog_draw, sizeof(*j));
+    return 1;
+}

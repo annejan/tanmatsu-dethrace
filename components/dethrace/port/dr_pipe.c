@@ -92,7 +92,7 @@
 #endif
 
 #ifndef DR_PIPE_JOBS
-#define DR_PIPE_JOBS 64
+#define DR_PIPE_JOBS 512
 #endif
 
 #ifdef DR_STATE_CHECK
@@ -283,6 +283,7 @@ static dr_job*     jobs;
 // JOB_DONE. In internal RAM, not with the jobs in PSRAM: atomic
 // instructions on PSRAM are not to be relied on.
 static atomic_int  job_st[DR_PIPE_JOBS];
+static unsigned    last_tri;  // 1 + the last triangle job queued (the game task)
 #define ST(job) job_st[(job) - jobs]
 static atomic_uint head;  // next job to fill (game task)
 // Every job before tail is drawn. The second core draws the jobs in order
@@ -1933,7 +1934,7 @@ static int queue_call(dr_call_fn* fn, void* a, void* b, void* c, void* d) {
 // job's room is in one piece: one that does not fit before the end of the
 // ring starts at its beginning. In PSRAM on the badge, as the jobs.
 #ifndef DR_PIPE_DATA
-#define DR_PIPE_DATA 16384
+#define DR_PIPE_DATA 65536
 #endif
 static unsigned char* pay;
 static unsigned       pay_head;  // game task: bytes handed out, ever
@@ -2016,8 +2017,19 @@ void __real_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_bu
 static void depth_effect_job(void* a, void* b, void* c, void* d) {
     __real_DepthEffect(a, b, c, d);
 }
+// port/dr_depth.h (the patched depth.c): the pass as a job with copies of
+// its inputs. Weak: without it, a job with the pointers (they must then not
+// change before it runs: true while the swap waits for every job).
+int dr_fog_queue(struct br_pixelmap* render, struct br_pixelmap* depth_buffer) __attribute__((weak));
 void __wrap_DepthEffect(struct br_pixelmap* render, struct br_pixelmap* depth_buffer, struct br_actor* camera,
                         struct br_matrix34* camera_to_world) {
+    if (dr_fog_queue) {
+        if (ready <= 0 || !dr_fog_queue(render, depth_buffer)) {
+            flush();
+            __real_DepthEffect(render, depth_buffer, camera, camera_to_world);
+        }
+        return;
+    }
     if (!queue_call(depth_effect_job, render, depth_buffer, camera, camera_to_world)) {
         __real_DepthEffect(render, depth_buffer, camera, camera_to_world);
     }
@@ -2306,7 +2318,21 @@ __attribute__((weak)) void __wrap_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1,
 // (port/dr_present.c), so for all of this frame's jobs. Bench option
 // swap=0 (dr_pipe_no_swap): the wait as before.
 int        dr_pipe_no_swap;
+int        dr_pipe_no_start_help;  // bench option starthelp=0
 static int swap_open;    // inside a 2D frame's swap
+// The triangles read textures, materials and shade tables when they are
+// drawn, which the game logic after the swap may change (a far object
+// differed on the PC with 512 jobs, build 46): the swap waits for them, in
+// a wait that helps draw them. What runs on into the game logic (the 2D
+// jobs, the fog, the bench's hash, the conversion) took copies of its
+// inputs.
+static void wait_triangles(void) {
+    if ((int)(last_tri - atomic_load(&tail)) > 0) {
+        const int64_t start = now_us();
+        wait_for(last_tri);
+        dr_pipe_wait_us += now_us() - start;
+    }
+}
 static int frame_swaps;  // deferred swaps in this frame
 // The PC (no port/dr_present.c): at the next frame's start, where the badge
 // waits for the conversion, the pipe waits for the jobs, and then the PC
@@ -2325,6 +2351,7 @@ int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) {
 void __real_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src);
 void __wrap_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src) {
     if (twod_frame && ready > 0 && !dr_pipe_no_swap) {
+        wait_triangles();
         swap_open = 1;
         __real_BrPixelmapDoubleBuffer(dst, src);
         swap_open = 0;
@@ -2351,6 +2378,12 @@ void __wrap_BrDevPaletteSetEntryOld(int i, br_colour colour) {
 
 void __real_RenderAFrame(int pDepth_mask_on);
 void __wrap_RenderAFrame(int pDepth_mask_on) {
+    // After a deferred swap: the last frame's jobs first, in a wait that
+    // helps draw them (bands), rather than asleep in the conversion's wait
+    // (the conversion is the last of them). The PC: as the badge's wait.
+    if (frame_swaps != 0 && !dr_pipe_no_start_help) {
+        flush();
+    }
     if (dr_present_frame) {
         dr_present_frame(1);
     } else if (frame_swaps != 0) {
@@ -2552,6 +2585,7 @@ static void BR_ASM_CALL dr_pipe_render(brp_block* block, brp_vertex* v0, brp_ver
     dr_pipe_piped++;
     atomic_store(&ST(job), JOB_QUEUED);
     atomic_store(&head, h + 1);
+    last_tri = h + 1;
     if (atomic_load(&sleeping)) {
         wake_worker();
     }
