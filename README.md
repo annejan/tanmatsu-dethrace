@@ -7,12 +7,13 @@ reimplementation of the Carmageddon engine, with BRender's software
 renderer. The game needs the data of the original game. CD music plays from
 the Ogg Vorbis tracks of the Steam edition.
 
-Status, version 0.2.0, played on a Tanmatsu:
+Status, version 0.3.0, played on a Tanmatsu:
 
 - The menus, the races, the sound effects and the music work.
 - Races run at about 20 to 23 frames a second at 320x200 (the bench race:
-  22.6 in the outside view, 20.3 in the cockpit; version 0.1.0 had 15.4
-  and 13.8). Loading a race takes about 30 seconds.
+  22.7 in the outside view, 20.9 in the cockpit; version 0.2.0 had 22.6
+  and 20.3, version 0.1.0 15.4 and 13.8). Loading a race takes about 30
+  seconds.
 - Saving and loading a race, and the options, work across a restart.
 - Not tested yet: the Splat Pack, long play, the replay, network play (not
   supported).
