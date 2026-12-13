@@ -906,6 +906,10 @@ Build 51 release (default: halves on, twobuf off) played by the human on
 2026-12-13: outside and cockpit views, flic signs, dashboard, map (Tab), save
 and load all fine ("it workes perfectly <3 all of it"). Log: no crash.
 
+Release 0.3.0 (tag v0.3.0, commit 7f31aa8): the CI binary was played on the
+badge on 2026-12-13; app-repository PR #296 was merged the same day
+(83f6b51).
+
 ## Lessons for the skill
 - An animated texture changes in place: dethrace's FunkThoseTronics()
   decodes the next flic frame into the texture's own pixels every frame,
