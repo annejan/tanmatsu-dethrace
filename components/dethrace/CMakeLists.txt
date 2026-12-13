@@ -430,7 +430,8 @@ target_sources(${COMPONENT_LIB} PRIVATE ${c1_objs})
 # depth clears are queued too. BrPixelmapDoubleBuffer: the swap waits for the
 # frame's 2D jobs (port/dr_twod.h).
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender BrZbModelRender BrDbModelRender
-        RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer)
+        RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer BrDevPaletteSetOld
+        BrDevPaletteSetEntryOld)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${sym}")
 endforeach()
 

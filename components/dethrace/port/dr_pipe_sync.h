@@ -56,6 +56,14 @@ int   dr_pipe_twod_on(const void* dst_pixels) __attribute__((weak));  // may a j
 int   dr_pipe_twod_ref(const void* pixels) __attribute__((weak));
 void  dr_pipe_twod_sync(const void* dst_pixels) __attribute__((weak));
 
+// The frame's swap (port/dr_pipe.c): inside a 2D frame's swap the pipe does
+// not wait for the frame's jobs. dr_pipe_swap_deferred(): in such a swap,
+// so the picture is not done yet. dr_pipe_defer_call(): fn(a, b) on the
+// second core after the frame's jobs; 0 if not in such a swap: then call
+// dr_pipe_sync() and fn at once.
+int dr_pipe_swap_deferred(void) __attribute__((weak));
+int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) __attribute__((weak));
+
 #define DR_TWOD_SYNC(pixels)              \
     if (dr_pipe_twod_sync) {              \
         dr_pipe_twod_sync(pixels);        \

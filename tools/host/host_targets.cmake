@@ -105,7 +105,7 @@ endif()
 # the line).
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
         BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer
-        BrPixelmapRectangleCopy BrPixelmapLine)
+        BrPixelmapRectangleCopy BrPixelmapLine BrDevPaletteSetOld BrDevPaletteSetEntryOld)
     target_link_options(dethrace_pipe PRIVATE "-Wl,--wrap=${sym}")
 endforeach()
 
@@ -132,7 +132,7 @@ endif()
 foreach(sym ${dr_pipe_setups} DepthEffect BrZbSceneRenderBegin BrZbSceneRenderAdd BrZbSceneRenderEnd BrZbSceneRender
         BrZbModelRender BrDbModelRender RenderAFrame BrPixelmapRectangleFill BrPixelmapFill BrPixelmapDoubleBuffer
         BrPixelmapRectangleCopy BrPixelmapCopy BrPixelmapLine BrPixelmapPixelSet BrPixelmapText BrPixelmapTextF
-        BrPixelmapFree
+        BrPixelmapFree BrDevPaletteSetOld BrDevPaletteSetEntryOld
         PDAllocateScreenAndBack)
     target_link_options(dethrace_present PRIVATE "-Wl,--wrap=${sym}")
 endforeach()

@@ -42,6 +42,7 @@
 // the PC, where upstream's SDL2 platform runs.
 
 #include "dr_bench.h"
+#include "dr_pipe_sync.h"
 
 // Switches of port/dr_pipe.c and port/dr_present.c (options fill, help,
 // lazy, bands, defer). Weak: the PC builds without those files have none.
@@ -50,6 +51,7 @@ extern int dr_pipe_no_help __attribute__((weak));
 extern int dr_pipe_no_lazy __attribute__((weak));
 extern int dr_pipe_no_bands __attribute__((weak));
 extern int dr_pipe_no_twod __attribute__((weak));
+extern int dr_pipe_no_swap __attribute__((weak));
 extern unsigned dr_pipe_lag_us __attribute__((weak));
 extern int dr_present_no_defer __attribute__((weak));
 // Option inactive (port/dr_peds.c; declared in port/dr_peds.h).
@@ -185,6 +187,7 @@ static struct {
     // For the summary: proof that the sound and S3 hooks ran.
     uint32_t   sound_starts, sound_untracked, s3_rands;
     uint32_t   chain, frame_hash, hash_us;
+    int        by_job;  // this frame's picture: bench_picture_job()
     int64_t    frame_start_us;
     uint64_t   s3_rng;
     uint32_t   keys[8];
@@ -290,6 +293,8 @@ static void parse_options(char* text) {
             if (&dr_pipe_no_lazy) dr_pipe_no_lazy = !n;
         } else if (strcmp(tok, "twod") == 0) {
             if (&dr_pipe_no_twod) dr_pipe_no_twod = !n;
+        } else if (strcmp(tok, "swap") == 0) {
+            if (&dr_pipe_no_swap) dr_pipe_no_swap = !n;
         } else if (strcmp(tok, "bands") == 0) {
             if (&dr_pipe_no_bands) dr_pipe_no_bands = n == 0 ? 1 : n == 2 ? 2 : 0;  // see port/dr_pipe.c
         } else if (strcmp(tok, "defer") == 0) {
@@ -479,7 +484,72 @@ static uint32_t picture_hash(const br_pixelmap* pm) {
     return h;
 }
 
+// In a deferred swap (port/dr_pipe.c) the picture of frame k is done only
+// after the frame's jobs: the flip, the hash and the dump are a job after
+// them, on the second core, and write frame k's record themselves
+// (close_frame() leaves its hash and chain alone). The chain is in frame
+// order, as the jobs are. finish() waits for them.
+static void bench_picture_job(void* pmv, void* kv) {
+    br_pixelmap* pm = pmv;
+    const int    k  = (int)(intptr_t)kv;
+    if (k == B.flip && !B.flipped) {
+        ((uint8_t*)pm->pixels)[(ptrdiff_t)(pm->height / 2) * pm->row_bytes + pm->width / 2] ^= 0x55;
+        B.flipped = 1;
+    }
+    uint32_t h = 0;
+    if (B.hash > 0 && k % B.hash == 0) {
+        h       = picture_hash(pm);
+        B.chain = (B.chain ^ h) * 16777619u;
+    }
+    B.rec[k].hash  = h;
+    B.rec[k].chain = B.chain;
+    for (int d = 0; d < B.dumps; d++) {
+        if (k == B.dump[d] && B.dumped[d] == NULL) {
+            const size_t size = (size_t)pm->row_bytes * pm->height;
+            B.dumped[d]       = malloc(size + 8);
+            if (B.dumped[d] != NULL) {
+                const int32_t dims[2] = {pm->row_bytes, pm->height};
+                memcpy(B.dumped[d], dims, 8);
+                memcpy(B.dumped[d] + 8, pm->pixels, size);
+            }
+        }
+    }
+}
+
+#ifndef ESP_PLATFORM
+// The PC: the picture of a deferred swap goes to the window on the game
+// thread (SDL), once the pipe has drawn it (port/dr_pipe.c).
+static br_pixelmap* pending_swap;
+void dr_pipe_frame_start(void) {
+    if (pending_swap != NULL) {
+        br_pixelmap* pm = pending_swap;
+        pending_swap    = NULL;
+        DR_PIPE_SYNC
+        B.real_swap(pm);
+    }
+}
+#endif
+
 static void bench_swap(br_pixelmap* pm) {
+    if (B.in_frames && pm->pixels != NULL && dr_pipe_swap_deferred && dr_pipe_swap_deferred() &&
+#ifndef DR_SWAP_NEG
+        dr_pipe_defer_call(bench_picture_job, pm, (void*)(intptr_t)B.frame)) {
+#else
+        // Negative control (tools/pipe_trap.py): the picture read at once,
+        // while the frame's jobs are queued.
+        (bench_picture_job(pm, (void*)(intptr_t)B.frame), 1)) {
+#endif
+        B.by_job = 1;
+#ifdef ESP_PLATFORM
+        B.real_swap(pm);  // port/dr_platform.c queues the conversion
+#else
+        dr_pipe_frame_start();  // an earlier one not shown yet
+        pending_swap = pm;
+#endif
+        B.swaps++;
+        return;
+    }
+    DR_PIPE_SYNC  // an earlier deferred swap's jobs: the chain in order
     if (B.in_frames && B.frame == B.flip && !B.flipped && pm->pixels != NULL) {
         // The negative control: one byte wrong in one picture.
         ((uint8_t*)pm->pixels)[(ptrdiff_t)(pm->height / 2) * pm->row_bytes + pm->width / 2] ^= 0x55;
@@ -651,6 +721,10 @@ static void report(int done, const char* ended_early) {
 // Writes the report, gives the game its own clock, keys and picture back,
 // and quits. Does not return.
 static void finish(int done, const char* ended_early) {
+    DR_PIPE_SYNC  // the last pictures' jobs (bench_picture_job())
+#ifndef ESP_PLATFORM
+    dr_pipe_frame_start();
+#endif
     B.finished  = 1;
     B.in_frames = 0;
     B.in_race   = 0;
@@ -748,8 +822,10 @@ static void close_frame(int64_t now) {
     r->helped   = (uint32_t)(c.helped - B.at_start.helped);
     r->banded   = (uint32_t)(c.banded - B.at_start.banded);
     r->sessions = (uint32_t)(c.sessions - B.at_start.sessions);
-    r->hash     = B.frame_hash;
-    r->chain    = B.chain;
+    if (!B.by_job) {
+        r->hash  = B.frame_hash;
+        r->chain = B.chain;
+    }
     r->phase    = phase_of(B.frame);
     B.at_start  = c;
 }
@@ -773,6 +849,7 @@ static void frame_step(void) {
     B.frame_open     = 1;
     B.swaps          = 0;
     B.frame_hash     = 0;
+    B.by_job         = 0;
     B.hash_us        = 0;
     B.frame_start_us = now;
     B.tick           = 0;

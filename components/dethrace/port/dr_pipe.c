@@ -2173,9 +2173,11 @@ int dr_pipe_twod_ref(const void* pixels) {
     return in_back(pixels);
 }
 
+// After a deferred swap (below) the last frame's jobs may still be queued
+// outside a frame: every 2D write waits for them, in a frame or not.
 void dr_pipe_twod_sync(const void* dst_pixels) {
     (void)dst_pixels;
-    if (twod_frame) {
+    if (ready > 0) {
         dr_pipe_sync();
     }
 }
@@ -2296,27 +2298,79 @@ __attribute__((weak)) void __wrap_BrPixelmapLine(br_pixelmap* dst, br_int_32 x1,
     }
 }
 
-// The swap reads the back buffer: every job first.
+// The swap reads the back buffer: every job first. In a 2D frame it does not
+// wait: its callbacks queue what reads the picture (the conversion, the
+// bench's hash) with dr_pipe_defer_call(), after the frame's jobs, and the
+// game task goes on into the next frame's game logic while the second core
+// draws. The next frame's first write waits for the conversion
+// (port/dr_present.c), so for all of this frame's jobs. Bench option
+// swap=0 (dr_pipe_no_swap): the wait as before.
+int        dr_pipe_no_swap;
+static int swap_open;    // inside a 2D frame's swap
+static int frame_swaps;  // deferred swaps in this frame
+// The PC (no port/dr_present.c): at the next frame's start, where the badge
+// waits for the conversion, the pipe waits for the jobs, and then the PC
+// bench shows the picture (port/dr_bench.c). Weak: only the PC bench.
+void dr_pipe_frame_start(void) __attribute__((weak));
+static void defer_job(void* fn, void* a, void* b, void* unused) {
+    (void)unused;
+    ((void (*)(void*, void*))fn)(a, b);
+}
+int dr_pipe_swap_deferred(void) {
+    return swap_open;
+}
+int dr_pipe_defer_call(void (*fn)(void* a, void* b), void* a, void* b) {
+    return swap_open && push_call(defer_job, (void*)fn, a, b, NULL);
+}
 void __real_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src);
 void __wrap_BrPixelmapDoubleBuffer(br_pixelmap* dst, br_pixelmap* src) {
+    if (twod_frame && ready > 0 && !dr_pipe_no_swap) {
+        swap_open = 1;
+        __real_BrPixelmapDoubleBuffer(dst, src);
+        swap_open = 0;
+        frame_swaps++;
+        return;
+    }
     flush();
     __real_BrPixelmapDoubleBuffer(dst, src);
+}
+
+// A palette change shows the last picture again (the PC's window; the
+// badge waits for its conversion in port/dr_platform.c): after a deferred
+// swap, every job first. Found by tools/pipe_trap.py (SDL2_Harness_Swap).
+void __real_BrDevPaletteSetOld(br_pixelmap* pm);
+void __wrap_BrDevPaletteSetOld(br_pixelmap* pm) {
+    flush();
+    __real_BrDevPaletteSetOld(pm);
+}
+void __real_BrDevPaletteSetEntryOld(int i, br_colour colour);
+void __wrap_BrDevPaletteSetEntryOld(int i, br_colour colour) {
+    flush();
+    __real_BrDevPaletteSetEntryOld(i, colour);
 }
 
 void __real_RenderAFrame(int pDepth_mask_on);
 void __wrap_RenderAFrame(int pDepth_mask_on) {
     if (dr_present_frame) {
         dr_present_frame(1);
+    } else if (frame_swaps != 0) {
+        flush();
+    }
+    if (dr_pipe_frame_start) {
+        dr_pipe_frame_start();
     }
     in_frame = 1;
-    twod_frame = ready > 0 && !dr_pipe_no_twod && !gMap_mode && !gAction_replay_mode;
+    twod_frame  = ready > 0 && !dr_pipe_no_twod && !gMap_mode && !gAction_replay_mode;
+    frame_swaps = 0;
     __real_RenderAFrame(pDepth_mask_on);
     twod_frame = 0;
     in_frame = 0;
     if (dr_present_frame) {
         dr_present_frame(0);
     }
-    flush();
+    if (frame_swaps == 0) {
+        flush();  // a frame without a deferred swap (a palette fade) ends here
+    }
 }
 
 #ifdef DR_PIPE_CHECK

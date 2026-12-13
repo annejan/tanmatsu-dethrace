@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "dr_input.h"
+#include "dr_pipe_sync.h"
 #include "dr_platform.h"
 #include "dr_present.h"
 #include "esp_attr.h"
@@ -214,6 +215,15 @@ static void convert_task_main(void* arg) {
     }
 }
 
+// In a 2D frame's swap (port/dr_pipe.c) the picture is not drawn yet: the
+// drawing worker converts it after the frame's jobs, in their order, and
+// the next frame's jobs come after. It gives convert_done as the task does.
+static void convert_in_turn(void* a, void* b) {
+    (void)a, (void)b;
+    present(&convert_frame, &stats.c1_wait_us, &stats.c1_convert_us);
+    xSemaphoreGive(convert_done);
+}
+
 static bool convert_task_ready(void) {
     if (convert_task != NULL) {
         return true;
@@ -263,8 +273,12 @@ static void platform_swap(br_pixelmap* back_buffer) {
         convert_frame = frame_of(back_buffer);
         dr_present_deferred(back_buffer->pixels, back_buffer->row_bytes, back_buffer->height);
         stats.deferred++;
-        xTaskNotifyGive(convert_task);
+        if (!(dr_pipe_defer_call && dr_pipe_defer_call(convert_in_turn, NULL, NULL))) {
+            DR_PIPE_SYNC  // in a deferred swap that could not queue: the picture first
+            xTaskNotifyGive(convert_task);
+        }
     } else {
+        DR_PIPE_SYNC  // the game core reads the picture
         present_now(back_buffer);
     }
     last_src = back_buffer;
