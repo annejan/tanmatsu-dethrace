@@ -902,6 +902,10 @@ Race fps from the heartbeat (made = shown), loading = race load in s.
    vPortClearInterruptMaskFromISR are the sampler preempting it (build
    29). Both cores are about 88% busy: more frames now need less work.
 
+Build 51 release (default: halves on, twobuf off) played by the human on
+2026-12-13: outside and cockpit views, flic signs, dashboard, map (Tab), save
+and load all fine ("it workes perfectly <3 all of it"). Log: no crash.
+
 ## Lessons for the skill
 - An animated texture changes in place: dethrace's FunkThoseTronics()
   decodes the next flic frame into the texture's own pixels every frame,
