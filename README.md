@@ -8,7 +8,7 @@ renderer. The game needs the data of the original game. CD music plays from
 the Ogg Vorbis tracks of the Steam edition.
 
 Status, version 0.3.0, played on a Tanmatsu (0.3.1 only repairs the game
-controller, and was tested on a PC: `CHANGELOG.md`):
+controller, and was tested on a PC, with a start check on the badge: `CHANGELOG.md`):
 
 - The menus, the races, the sound effects and the music work.
 - Races run at about 20 to 23 frames a second at 320x200 (the bench race:

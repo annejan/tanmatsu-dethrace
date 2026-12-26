@@ -910,7 +910,8 @@ Release 0.3.0 (tag v0.3.0, commit 7f31aa8): the CI binary was played on the
 badge on 2026-12-13; app-repository PR #296 was merged the same day
 (83f6b51).
 
-- 0.3.1 (26 December 2026, not on the badge yet): the pad check asked for the
+- 0.3.1 (26 December 2026; on the badge only a start check, to the main menu,
+  74 s without a restart; the controller not tried by hand): the pad check asked for the
   kit's device_connected, which any unplugged USB device clears, so a pad died
   when the mouse beside it was unplugged (found in Tyrian, tanmatsu-tyrian
   2220cfb). Only gamepad_seen counts now. Run on a PC: raw reports of a Stadia
