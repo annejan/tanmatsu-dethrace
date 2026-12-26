@@ -142,7 +142,9 @@ static uint32_t buttons_of(const gamepad_report_t* g) {
 bool dr_pad_sample(void) {
     badge_hid_state_t st;
     badge_hid_get_state(&st);
-    if (!st.device_connected || !st.gamepad_seen) {
+    // Not st.device_connected: that goes when any USB device goes, also the
+    // mouse next to a pad that stays. gamepad_seen is the pad's own.
+    if (!st.gamepad_seen) {
         atomic_store(&pad_now, 0);
         return false;
     }
