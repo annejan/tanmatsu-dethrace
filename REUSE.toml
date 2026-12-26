@@ -19,6 +19,7 @@ path = [
     "partition_tables/**",
     "esp_idf_project_configuration.json",
     "README.md",
+    "CHANGELOG.md",
     "NOTES.md",
     "docs/**",
     "REUSE.toml",
