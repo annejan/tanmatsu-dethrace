@@ -5,6 +5,8 @@
 - The game starts at the volume that is set in the launcher, for the speaker
   or for headphones. Older versions always started at 100, the loudest. The
   volume keys change it until you leave the game, as before: it is not saved.
+- The CD music plays in the menus. In 0.3.1 it stayed silent there, or came in
+  short pieces, because the game left no time to decode it.
 - When the game stands still for 30 seconds, the badge goes back to the
   launcher. In the released versions this was switched off by a setting.
 - After a crash or a standstill there is a report in `/dethrace/crash.txt`.

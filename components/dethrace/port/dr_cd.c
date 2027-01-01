@@ -12,7 +12,8 @@
 // The whole file goes into PSRAM. The loader task also decodes: ahead of
 // the audio task, into a ring of 0.74 s, on the game core, at the lowest
 // priority while it is ahead (it runs while the game waits for the drawing,
-// port/dr_pipe.c), raised above the game only when the ring runs low.
+// port/dr_pipe.c), raised when the ring runs low, and above the game only when
+// that is not enough.
 // Not on core 1: there it ran in parallel with the game's loading, so its
 // allocations fell between the game's at a different place in every run,
 // and a race's pictures then depended on the run (the bench race, build 33). The audio task only copies from the ring. (Decoding in the
@@ -62,8 +63,18 @@ static const char TAG[] = "dr-cd";
 // the ring is less than a quarter full (a task that gets no time cannot
 // raise its own); the loader lowers it again past half full. Above the game
 // (6, build 34) it cost one frame a second: 18.6 fps against 19.6.
+//
+// The menus never wait: there the game takes the whole core (20 ms a
+// picture), and below it the loader got no time at all (0.3.1 and before:
+// no music in the menus, or a second of it). So when the ring stays under a
+// quarter for HUNGRY_FRAMES, or a track has not loaded in SLOW_FRAMES, the
+// loader goes above the game until the ring is half full. In a race PRIO_LOW
+// is enough, and it does not come to that.
 #define PRIO_AHEAD 1
 #define PRIO_LOW   3
+#define PRIO_HIGH  6
+#define HUNGRY_FRAMES (TPK_AUDIO_SAMPLE_RATE / 10)  // 0.1 s, of the 0.18 s in a quarter of the ring
+#define SLOW_FRAMES   (TPK_AUDIO_SAMPLE_RATE * 3)   // three seconds
 
 static SemaphoreHandle_t lock;     // guards the ring's reset and the state below
 static stb_vorbis*       decoder;  // the loader task's own
@@ -75,7 +86,7 @@ static int16_t*        ring;
 static atomic_uint     ring_head, ring_tail;
 static atomic_bool     ring_eof;  // the decoder is at the track's end
 static atomic_bool     decoding;  // the loader task may decode
-static atomic_bool     boosted = true;  // the loader task is at PRIO_LOW
+static atomic_int      loader_prio = PRIO_LOW;
 unsigned long          dr_cd_underruns;   // audio blocks that found the ring empty
 unsigned long long     dr_cd_decode_us;   // the loader task's decoding time
 
@@ -236,9 +247,9 @@ static bool decode_ahead(void) {
     } else {
         atomic_store_explicit(&ring_head, head + (unsigned)got, memory_order_release);
     }
-    // Back below the drawing once well ahead.
+    // Back below the drawing once well ahead, or when there is no more.
     const unsigned filled = head + (unsigned)(got > 0 ? got : 0) - tail;
-    if (filled >= RING_FRAMES / 2 && atomic_exchange(&boosted, false)) {
+    if ((filled >= RING_FRAMES / 2 || got <= 0) && atomic_exchange(&loader_prio, PRIO_AHEAD) != PRIO_AHEAD) {
         vTaskPrioritySet(NULL, PRIO_AHEAD);
     }
     return true;
@@ -272,6 +283,9 @@ static void loader_task(void* arg) {
         }
         if (uxQueueMessagesWaiting(requests) == 0) {
             atomic_store(&loading, false);
+        }
+        if (decoder == NULL && atomic_exchange(&loader_prio, PRIO_LOW) != PRIO_LOW) {
+            vTaskPrioritySet(NULL, PRIO_LOW);  // nothing to decode after all
         }
     }
 }
@@ -406,7 +420,24 @@ static int render(int32_t* out, int frames) {
     return frames;
 }
 
+// Audio task: the loader task needs at least this priority from now on.
+static void hurry_loader(int priority) {
+    int now = atomic_load(&loader_prio);
+    while (now < priority) {
+        if (atomic_compare_exchange_weak(&loader_prio, &now, priority)) {
+            vTaskPrioritySet(loader, priority);
+            return;
+        }
+    }
+}
+
 void dr_cd_mix(int32_t* out, int frames) {
+    static int slow, hungry;  // frames since a track was asked for, and with the ring under a quarter
+    slow = atomic_load(&loading) ? slow + frames : 0;
+    if (slow > SLOW_FRAMES) {
+        hurry_loader(PRIO_HIGH);
+        slow = 0;
+    }
     if (lock == NULL || (!atomic_load(&active) && tail_l == 0 && tail_r == 0)) {
         return;
     }
@@ -417,9 +448,14 @@ void dr_cd_mix(int32_t* out, int frames) {
     }
     xSemaphoreGive(lock);
     // The loader falls behind: above the drawing until it is ahead again.
-    if (atomic_load(&decoding) && !atomic_load(&ring_eof) &&
-        atomic_load(&ring_head) - atomic_load(&ring_tail) < RING_FRAMES / 4 && !atomic_exchange(&boosted, true)) {
-        vTaskPrioritySet(loader, PRIO_LOW);
+    if (atomic_load(&decoding) && !atomic_load(&ring_eof)) {
+        const unsigned filled = atomic_load(&ring_head) - atomic_load(&ring_tail);
+        hungry                = filled < RING_FRAMES / 4 ? hungry + frames : 0;
+        if (hungry > 0) {
+            hurry_loader(hungry > HUNGRY_FRAMES ? PRIO_HIGH : PRIO_LOW);
+        }
+    } else {
+        hungry = 0;
     }
     // A track that stops in the middle of a wave clicks: let it fade.
     for (int n = done; n < frames && (tail_l != 0 || tail_r != 0); n++) {
