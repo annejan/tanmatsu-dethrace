@@ -4,6 +4,8 @@
 # <seconds after the first picture> <step> [a] [b]: port/badge_script.h; keys are PC scancodes, a is ms down.
 # It saves over the third slot, /sd/carma/DATA/SAVEGAME/SAVE2. The game itself also writes DATA/OPTIONS.TXT,
 # KEYMAP_*.TXT and the track's ACTORS/*X.ACT and MODELS/*X.DAT, as in any race.
+# The card with the internal RAM full, here while the RAM for small blocks may still be free; later steps repeat it
+1 cardtest
 8 shot
 10 cardtest
 # New game, driver, name, skill
