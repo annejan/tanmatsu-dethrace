@@ -236,6 +236,7 @@ set(dr_harness_inc ${D}/src/harness ${D} ${GEN}/harness ${D}/src/harness/include
 set(port_srcs
     ${P}/dr_tanmatsu.c
     ${P}/dr_bench.c
+    ${P}/badge_script.c
     ${P}/dr_peds.c
     ${P}/dr_fputest.c
     ${P}/dr_mem.c

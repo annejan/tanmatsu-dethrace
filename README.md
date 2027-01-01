@@ -69,7 +69,7 @@ launcher on a key.
 | Fn + Enter | keypad Enter (replay) |
 | Fn + 1 to 9, 0 | keypad 1 to 9, 0 |
 | Fn + - and = | keypad - (pedestrians) and keypad + |
-| Volume keys | speaker volume |
+| Volume keys | speaker volume, until you leave the game; it starts at the launcher's |
 | Power button | leave the game |
 
 The other keys are Carmageddon's own (`DATA/KEYMAP_0.TXT`). A USB keyboard
@@ -117,6 +117,10 @@ The debug build writes `/sd/dethrace/log.txt`: a line every few seconds with
 the free memory and the frame rate, and after a crash the place of the
 crash. It also writes the game's own messages to `stdout.txt` and, when you
 leave the game, a profile of the last minute to `profile.bin`.
+It plays by itself when there is a file `/sd/dethrace/keys.txt`
+(`tools/keys.txt`, a race of two minutes; `port/badge_script.h`).
+Both builds write a report to `/sd/dethrace/crash.txt` after a crash, or when
+the game stood still for 30 seconds.
 `make build RELEASE=1` makes the release build (`build/tanmatsu-release`),
 without these.
 The app uses a 512 KB L2 cache: the drawing waits on PSRAM, and 512 KB is

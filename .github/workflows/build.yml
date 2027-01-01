@@ -39,10 +39,16 @@ jobs:
           # The release build: no log, crash report or other debugging aids.
           make build DEVICE=${{ matrix.device }} RELEASE=1 IDF_PATH="$IDF_PATH" IDF_SOURCE="$IDF_PATH/export.sh"
           cp build/${{ matrix.device }}-release/application.bin dethrace-${{ matrix.device }}.bin
+          cp build/${{ matrix.device }}-release/application.elf dethrace-${{ matrix.device }}.elf
       - uses: actions/upload-artifact@v7
         with:
           name: dethrace-${{ matrix.device }}
           path: dethrace-${{ matrix.device }}.bin
+      # Only this file can read the addresses in a crash.txt of this binary.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: elf-${{ matrix.device }}
+          path: dethrace-${{ matrix.device }}.elf
 
   # A tag like v0.1.0 makes a GitHub release with both binaries attached.
   release:
@@ -61,4 +67,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber dethrace-*.bin
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber dethrace-*.bin dethrace-*.elf

@@ -35,7 +35,7 @@ is a normal game. `keep=1` keeps the file: every start is then a bench run.
 | `flip` | -1 | change one byte of the picture of frame N (counted from 0, with the warm-up): the negative control |
 | `csv` | 1 | 0: no `bench_frames.csv` |
 | `keep` | 0 | 1: do not rename the marker file |
-| `volume` | 10 | the speaker volume in percent, set before the sound starts; -1: as in a normal start |
+| `volume` | -1 | the speaker volume in percent, set before the sound starts; -1: 10, or the launcher's volume when that is lower |
 | `fill` | 1 | 0: the depth fills of the frame on the game core, not queued for core 1 |
 | `help` | 1 | 0: the game core does not help draw while it waits |
 | `lazy` | 1 | 0: each car shadow's scene waits for core 1 at its end, as before (`port/dr_pipe.c`, `dr_pipe_lazy()`) |

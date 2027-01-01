@@ -919,6 +919,19 @@ badge on 2026-12-13; app-repository PR #296 was merged the same day
   change the pad was dead after each unplugging, now it lives. `tools/host/pad_test.sh` keeps the
   check.
 
+- 0.3.2 (1 January 2027): the card's buffers, the launcher's volume, the stall
+  detector; port kit 0.4.2. FatFs takes a sector buffer of 512 bytes for each
+  open file. With plain malloc() it stays internal, and when the main internal
+  RAM has no such block it lands in the SPM at 0x30100000, where the SD driver
+  refuses the transfer (0x106) when the buffer is on a 64-byte boundary.
+  CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y puts it in PSRAM. In this game it can
+  only show in writes: the read cache (port/dr_sdcache.c) copies short reads
+  out of its own lines. The step "cardtest" of tools/keys.txt (debug build)
+  fills the internal RAM for a moment, and writes and reads a file three
+  times. The release build had CONFIG_FREERTOS_USE_TRACE_FACILITY off and with
+  that no stall detector; tools/check-stall-detector.py now stops the build
+  when it is missing.
+
 ## Lessons for the skill
 - An animated texture changes in place: dethrace's FunkThoseTronics()
   decodes the next flic frame into the texture's own pixels every frame,

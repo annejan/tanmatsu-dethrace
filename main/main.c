@@ -29,6 +29,7 @@
 #include "pax_fonts.h"
 #include "pax_gfx.h"
 #include "pax_text.h"
+#include "tpk_audio.h"
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
 #include "dr_sdcache.h"
@@ -147,6 +148,10 @@ void app_main(void) {
         return;
     }
 
+    // The volume that the player set in the launcher. The keys change it for as
+    // long as the game runs.
+    tpk_audio_set_volume(tpk_audio_launcher_volume());
+
     // A read cache under FatFS: the game opens thousands of files in big
     // folders (dr_sdcache.h).
     sdcache_init();
@@ -186,11 +191,11 @@ void app_main(void) {
     dr_ext_data_report();
 
     // A crash early in start-up must not take its own report with it.
-    tpk_crashlog_report();
-    tpk_crashlog_report_stall();
+    // The release build has no log: there the file is all that is left.
+    tpk_crashlog_report_file(DR_DATA_DIR "/crash.txt");
     tpk_sdlog_flush();
     if (crashed) {
-        // This run only reports the crash of the previous one.
+        // This run only reports the crash or the standstill of the previous one.
         tpk_sdlog_stop();
         bsp_device_restart_to_launcher();
         return;

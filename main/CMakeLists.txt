@@ -11,6 +11,7 @@ idf_component_register(
 		badge-bsp
 		pax-gfx
 		dethrace
+		tpk_audio
 		tpk_sdlog
 		tpk_crashlog
 	INCLUDE_DIRS

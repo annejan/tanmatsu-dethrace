@@ -156,6 +156,8 @@ int dr_bench_mode;
 // A loop that this many more reads (60 s on the clock) do not end does
 // not wait for the clock: the run is void.
 #define STALL_READS 6000
+// The speaker in a run, unless the launcher's volume is lower still.
+#define QUIET_VOLUME 10
 #define SOUNDS   64
 
 typedef struct {
@@ -339,7 +341,7 @@ static void set_defaults(void) {
     B.steer  = 1;
     B.csv    = 1;
     B.stuck  = 3000;
-    B.volume = 10;
+    B.volume = -1;
     B.view   = 'b';
 }
 
@@ -399,6 +401,8 @@ void dr_bench_init(void) {
     // sound starts; tpk_audio_start() applies it.
     if (B.volume >= 0) {
         tpk_audio_set_volume(B.volume > 100 ? 100 : B.volume);
+    } else if (tpk_audio_get_volume() > QUIET_VOLUME) {  // the launcher's, from main.c
+        tpk_audio_set_volume(QUIET_VOLUME);
     }
     if (B.fputest > 0) {
         extern unsigned dr_fputest(int seconds, int core, char* out, size_t size);

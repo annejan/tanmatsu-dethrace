@@ -13,7 +13,7 @@ DEVICE ?= tanmatsu
 # Application metadata
 APP_SLUG ?= com.annejan.dethrace
 APP_TITLE ?= Carmageddon
-APP_REVISION ?= 4
+APP_REVISION ?= 5
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters
@@ -80,6 +80,7 @@ check-sdk:
 .PHONY: build
 build: check-sdk
 	source "$(IDF_SOURCE)" >/dev/null && idf.py $(IDF_PARAMS) build
+	python3 -I tools/check-stall-detector.py $(BUILD)/application.elf
 
 .PHONY: reconfigure
 reconfigure: check-sdk

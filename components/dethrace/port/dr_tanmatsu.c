@@ -16,7 +16,9 @@
 #include <unistd.h>
 
 #include "badge_hid_host.h"
+#include "badge_script.h"
 #include "bsp/device.h"
+#include "bsp/input.h"
 #include "bsp/power.h"
 #include "dr_audio.h"
 #include "dr_bench.h"
@@ -266,6 +268,25 @@ static void heartbeat_task(void* arg) {
 }
 #endif
 
+#ifndef DETHRACE_RELEASE
+// DR_DATA_DIR/keys.txt: the game played by a script (badge_script.h).
+static bool script_picture(const char* path) {
+    if (path == NULL) {
+        tpk_display_stats_t shown;
+        tpk_display_get_stats(&shown);
+        return shown.presented > 0;
+    }
+    return tpk_display_dump(path, false) == ESP_OK;
+}
+
+static void start_script(void) {
+    badge_script_t with = {.folder = DR_DATA_DIR, .picture = script_picture};
+    if (bsp_input_get_queue(&with.events) == ESP_OK) {
+        badge_script_start(&with);
+    }
+}
+#endif
+
 void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
     show_error = fatal;
     strlcpy(game_dir, dir, sizeof(game_dir));
@@ -296,6 +317,7 @@ void dr_tanmatsu_start(const char* dir, dr_fatal_fn fatal) {
         dr_tanmatsu_quit();
     }
 #ifndef DETHRACE_RELEASE
+    start_script();
     xTaskCreatePinnedToCore(heartbeat_task, "dr-heartbeat", 3072, NULL, 2, NULL, 1);
     // The last minute before the quit: DR_PROFILE_FILE, for
     // port-kit/tools/profile_report.py.
