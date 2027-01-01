@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+- With a Google Stadia controller each trigger accelerated and braked at once.
+  Now the right one accelerates and the left one brakes. Other controllers work
+  as before.
+- Built with tanmatsu-port-kit 0.4.3, which has the repair. Still ESP-IDF
+  v6.0.2. In the game itself nothing changed: its files, settings and saved
+  games stay as they are.
+
 ## 0.3.2
 
 - The game starts at the volume that is set in the launcher, for the speaker
