@@ -931,6 +931,19 @@ badge on 2026-12-13; app-repository PR #296 was merged the same day
   times. The release build had CONFIG_FREERTOS_USE_TRACE_FACILITY off and with
   that no stall detector; tools/check-stall-detector.py now stops the build
   when it is missing.
+  On the badge by script (1 January 2027, 5258a32): the nine pictures as
+  expected, no 0x106, 27 KB of internal RAM free at the least. All cardtests
+  SHOW NOTHING here: the SPM is in use before the first picture, so this game
+  neither failed nor proved the repair (Prince of Persia and X-COM did).
+  The same script showed that the menus had no music: platform_sleep() waits
+  out the last 10 to 20 ms of each picture with taskYIELD(), which gives way
+  to equal priorities only, and a menu picture takes the rest. dr-cd, below
+  the game, got no time: 0.3.1 was still loading its track after 45 s, and
+  0.3.2's first build had 5283 empty audio blocks in three minutes. Now the
+  audio task raises the loader above the game (PRIO_HIGH) when the ring stays
+  under a quarter for 0.1 s, or a track loads for more than 3 s: one empty
+  block in the same script, and the race at 20 to 27 pictures a second (19 to
+  21 in the run before, another stretch of road).
 
 ## Lessons for the skill
 - An animated texture changes in place: dethrace's FunkThoseTronics()
